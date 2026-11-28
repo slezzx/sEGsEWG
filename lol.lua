@@ -1,18 +1,15 @@
 local PREV = _G.RivalsSkins
-if PREV and PREV.stop then
-    pcall(PREV.stop)
-end
+if PREV and PREV.stop then pcall(PREV.stop) end
 
 local CFG = {
     toggleKey = 0xA1,
     dir = "rivals_skins",
     allowMisfit = true,
     rows = 14,
-    startOpen = true,
+    startOpen = false, -- START HIDDEN
 }
 
 local Players = game:GetService("Players")
-
 local O = { children = 0x70, parent = 0x60, name = 0x68, primary = 0x240, scale = 0x12c, loaded = 0x130 }
 local L = { gcTT = 1, strLen = 0x14, strText = 0x18, tMask = 7, tLsz = 4, tSizeArr = 8, tArr = 0x20, tNode = 0x28 }
 
@@ -38,7 +35,7 @@ S.cos = {
     cache = {}, retry = {},
 }
 local Defs = {}
-local UI = { items = {}, buttons = {}, x = 240, y = 120, open = true, hover = nil, moved = true }
+local UI = { items = {}, buttons = {}, x = 240, y = 120, open = CFG.startOpen, hover = nil, moved = true }
 
 local function log(fmt, ...)
     local ok, msg = pcall(string.format, fmt, ...)
@@ -52,10 +49,7 @@ local function setStatus(ok, fmt, ...)
     local good, msg = pcall(string.format, fmt, ...)
     if not good then msg = tostring(fmt) end
     if S.status ~= msg or S.statusOk ~= ok then
-        S.status = msg
-        S.statusOk = ok
-        S.uiDirty = true
-        log("status: %s", msg)
+        S.status = msg S.statusOk = ok S.uiDirty = true
     end
 end
 
@@ -64,8 +58,8 @@ local function wp(a, v) memory_write("uintptr", a, v) end
 local function rb(a) return memory_read("byte", a) or 0 end
 local function okp(p) return p ~= nil and p > 0x10000 and p < 0x7FFFFFFFFFFF end
 local function ptrOrZero(p) return p == 0 or okp(p) end
-
 local function ru32slow(a) return rb(a) + rb(a+1)*256 + rb(a+2)*65536 + rb(a+3)*16777216 end
+
 local FAST32 = false
 do
     local dm = game.Address or 0
@@ -79,23 +73,17 @@ do
         end
         FAST32 = same and nonzero
     end
-    S.fast32 = FAST32
 end
 
 local function ru32(a) if FAST32 then return memory_read("uint", a) or 0 end return ru32slow(a) end
 local function gctt(p) return rb(p + L.gcTT) end
-
 local function tlsz(t)
     local m = rb(t + L.tMask)
     if m == 0 then return 0 end
     if m < 255 then
         local n = m + 1
         local lsz = 0
-        while n > 1 do
-            if n % 2 ~= 0 then return nil end
-            n = n / 2
-            lsz += 1
-        end
+        while n > 1 do if n % 2 ~= 0 then return nil end n = n / 2 lsz += 1 end
         return lsz
     end
     local v = rb(t + L.tLsz)
@@ -142,11 +130,7 @@ do
     cat("Melee", "Knife|Katana|Fists|Battle Axe|Maul|Chainsaw|Scythe|Spear|Trowel|Riot Shield")
 end
 
--- ============ NAMING (optimized: instance + string pointer both cached) ============
-local nameCache = {}
-local nameCacheAt = os.clock()
-local nameCacheByInst = {}
-
+local nameCache, nameCacheAt, nameCacheByInst = {}, os.clock(), {}
 local function stdstr(p)
     local size = rp(p + 0x10)
     local cap = rp(p + 0x18)
@@ -155,14 +139,12 @@ local function stdstr(p)
     if cap > 15 then d = rp(p) if not okp(d) then return nil end end
     return bytes(d, size)
 end
-
 local function nameFresh(inst)
     if not okp(inst) then return "" end
     local np = rp(inst + O.name)
     if not okp(np) then return "" end
     return stdstr(np) or ""
 end
-
 local function nameOf(inst)
     if not okp(inst) then return "" end
     local c = nameCacheByInst[inst]
@@ -177,7 +159,6 @@ local function nameOf(inst)
     return s
 end
 
--- ============ VECTOR TRAVERSAL ============
 local function readVec(parent)
     if not okp(parent) then return nil end
     local start = rp(parent + O.children)
@@ -188,7 +169,6 @@ local function readVec(parent)
     if n > 4096 then return nil end
     return { start = start, b = b, e = e, n = n }
 end
-
 local function kids(parent)
     local h = readVec(parent)
     if not h then return nil end
@@ -196,7 +176,6 @@ local function kids(parent)
     for i = 0, h.n - 1 do local p = rp(h.b + i * 16) if okp(p) then t[#t + 1] = p end end
     return t, h
 end
-
 local function children(parent)
     local out = {}
     local list = kids(parent)
@@ -204,17 +183,14 @@ local function children(parent)
     for i = 1, #list do local n = nameOf(list[i]) if n ~= "" then out[#out + 1] = { addr = list[i], name = n } end end
     return out
 end
-
 local function findChild(parent, name)
     local list = kids(parent)
     if not list then return 0 end
     for i = 1, #list do if nameOf(list[i]) == name then return list[i] end end
     return 0
 end
-
 local function parentOf(inst) if not okp(inst) then return 0 end return rp(inst + O.parent) end
 
--- ============ SWAPS ============
 local function swapContents(a, b)
     if not okp(a) or not okp(b) or a == b then return false end
     local cs = O.children
@@ -223,11 +199,10 @@ local function swapContents(a, b)
     if not okp(ca0) or not okp(cb0) or not ptrOrZero(ca1) or not ptrOrZero(cb1) then return false end
     local sa, sb = kids(a), kids(b)
     if not sa or not sb then return false end
-    local par = O.parent
     wp(a + cs, cb0) wp(a + cs + 8, cb1)
     wp(b + cs, ca0) wp(b + cs + 8, ca1)
-    for i = 1, #sb do wp(sb[i] + par, a) end
-    for i = 1, #sa do wp(sa[i] + par, b) end
+    for i = 1, #sb do wp(sb[i] + O.parent, a) end
+    for i = 1, #sa do wp(sa[i] + O.parent, b) end
     local pp = O.primary
     local pa0, pa1 = rp(a + pp), rp(a + pp + 8)
     local pb0, pb1 = rp(b + pp), rp(b + pp + 8)
@@ -243,7 +218,6 @@ local function swapContents(a, b)
     end
     return true
 end
-
 local function swapNames(a, b)
     if not okp(a) or not okp(b) or a == b then return false end
     local na, nb = rp(a + O.name), rp(b + O.name)
@@ -251,7 +225,6 @@ local function swapNames(a, b)
     wp(a + O.name, nb) wp(b + O.name, na)
     return true
 end
-
 local function swapKids(a, b)
     if not okp(a) or not okp(b) or a == b then return nil end
     local cs = O.children
@@ -266,7 +239,6 @@ local function swapKids(a, b)
     for i = 1, #ka do wp(ka[i] + O.parent, b) end
     return { a = a, b = b, ka = a0, kb = b0, ea = a1, eb = b1 }
 end
-
 local function undoKids(a, b, ka, kb, ea, eb)
     if not okp(a) or not okp(b) or not okp(ka) or not okp(kb) or not ptrOrZero(ea) or not ptrOrZero(eb) then return false end
     local cs = O.children
@@ -279,7 +251,6 @@ local function undoKids(a, b, ka, kb, ea, eb)
     return true
 end
 
--- ============ VALIDATION ============
 local function validateOffsets(r)
     if parentOf(r.weapons) ~= r.viewmodels or parentOf(r.viewmodels) ~= r.assets then return false, "parent" end
     local lp = Players.LocalPlayer
@@ -325,15 +296,11 @@ local function deriveLoaded(r)
     local found = nil
     for off = 0x100, 0x200, 8 do
         local good, z, n = test(off)
-        if good and z > 0 and n > 0 then
-            if found then return false end
-            found = off
-        end
+        if good and z > 0 and n > 0 then if found then return false end found = off end
     end
     if found then O.loaded = found return true end
     return ok and (non == 0 or zero > 0)
 end
-
 local function isLoaded(module) return S.loadedOk and okp(module) and rp(module + O.loaded) ~= 0 end
 
 local function resolve()
@@ -356,24 +323,24 @@ local function resolve()
     r.weapons = findChild(r.viewmodels, "Weapons")
     return r
 end
-
 local function rootValid(r) return r ~= nil and r.viewmodels ~= 0 and r.weapons ~= 0 end
-
 local function stillValid(r)
     if not rootValid(r) then return false end
     local lp = Players.LocalPlayer
     if r.datamodel ~= (game.Address or 0) or r.player ~= (lp and lp.Address or 0) then return false end
     if parentOf(r.weapons) ~= r.viewmodels or parentOf(r.viewmodels) ~= r.assets or parentOf(r.assets) ~= r.scripts then return false end
+    if nameFresh(r.viewmodels) ~= "ViewModels" then return false end
+    if r.fallback and okp(r.player) and findChild(findChild(r.player, "PlayerScripts"), "Assets") ~= 0 then return false end
     return true
 end
 
--- ============ JOURNAL ============
 local function journalPath() return CFG.dir .. "/journal.txt" end
 local function writeJournal()
     S.journalDirty = false
     local lines = {}
     for _, ov in pairs(S.over) do for i = 1, #ov.writes do lines[#lines+1] = string.format("W %x %x %x", ov.writes[i].slot, ov.writes[i].orig, ov.writes[i].value) end end
-    for _, ap in pairs(S.applied) do if ap.a ~= 0 then lines[#lines+1] = string.format("C %x %x %x %x", ap.a, ap.b, ap.va, ap.vb) end
+    for _, ap in pairs(S.applied) do
+        if ap.a ~= 0 then lines[#lines+1] = string.format("C %x %x %x %x", ap.a, ap.b, ap.va, ap.vb) end
         for i = 1, #ap.names do local n = ap.names[i] lines[#lines+1] = string.format("N %x %x %x %x", n.a, n.b, n.pa, n.pb) end
     end
     for _, set in pairs(S.cos.applied) do for _, rec in pairs(set) do
@@ -384,7 +351,6 @@ local function writeJournal()
     local head = string.format("%s\nO %x %x %x %x %x\n", tostring(game.JobId), O.children, O.parent, O.name, O.primary, O.scale)
     pcall(writefile, journalPath(), head .. table.concat(lines, "\n") .. "\n")
 end
-
 local function undoJournal()
     if not isfile(journalPath()) then return end
     local ok, text = pcall(readfile, journalPath())
@@ -410,7 +376,6 @@ local function undoJournal()
     for k, v in pairs(keep) do O[k] = v end
 end
 
--- ============ SAVE/LOAD PICKS ============
 local function savePicks()
     local names = {}
     for w in pairs(S.desired) do names[#names + 1] = w end
@@ -419,7 +384,6 @@ local function savePicks()
     for i = 1, #names do parts[#parts + 1] = names[i] .. ":" .. S.desired[names[i]] end
     pcall(writefile, CFG.dir .. "/picks.txt", table.concat(parts, "|"))
 end
-
 local function loadPicks()
     if not isfile(CFG.dir .. "/picks.txt") then return end
     local ok, text = pcall(readfile, CFG.dir .. "/picks.txt")
@@ -430,14 +394,12 @@ local function loadPicks()
     end
     if next(S.desired) then S.desiredChanged = true end
 end
-
 local function saveCos()
     local lines = {}
     for kind, set in pairs(S.cos.desired) do for from, to in pairs(set) do lines[#lines+1] = kind .. "\t" .. from .. "\t" .. to end end
     table.sort(lines)
     pcall(writefile, CFG.dir .. "/cosmetics.txt", table.concat(lines, "\n"))
 end
-
 local function loadCos()
     if not isfile(CFG.dir .. "/cosmetics.txt") then return end
     local ok, text = pcall(readfile, CFG.dir .. "/cosmetics.txt")
@@ -448,7 +410,6 @@ local function loadCos()
     end
 end
 
--- ============ CORE.SCAN (with folder cache) ============
 function Core.scan()
     S.scanAt = os.clock()
     local r = S.root
@@ -459,7 +420,6 @@ function Core.scan()
         table.sort(weapons)
         local wset = {}
         for i = 1, #weapons do wset[weapons[i]] = true end
-
         local seen = {}
         local folders = children(r.viewmodels)
         for f = 1, #folders do
@@ -494,7 +454,6 @@ function Core.scan()
         end
         S.folders = seen
     end
-
     table.sort(skins, function(a, b)
         if a.name ~= b.name then return a.name < b.name end
         local x = a.folder == a.weapon and 1 or 0
@@ -504,16 +463,10 @@ function Core.scan()
     local uniq = {}
     for i = 1, #skins do if i == 1 or skins[i].name ~= skins[i - 1].name then uniq[#uniq + 1] = skins[i] end end
     skins = uniq
-
     local changed = #weapons ~= #S.weapons or #skins ~= #S.skins
-    if not changed then
-        for i = 1, #weapons do if weapons[i] ~= S.weapons[i] then changed = true break end end
-    end
-    if not changed then
-        for i = 1, #skins do if skins[i].name ~= S.skins[i].name or skins[i].folder ~= S.skins[i].folder then changed = true break end end
-    end
+    if not changed then for i = 1, #weapons do if weapons[i] ~= S.weapons[i] then changed = true break end end end
+    if not changed then for i = 1, #skins do if skins[i].name ~= S.skins[i].name or skins[i].folder ~= S.skins[i].folder then changed = true break end end end
     if not changed then return end
-
     local index, byWeapon = {}, {}
     for i = 1, #skins do
         index[skins[i].name] = skins[i]
@@ -524,16 +477,13 @@ function Core.scan()
     S.catalogGrew, S.uiDirty, S.needsWork = true, true, 10
 end
 
--- ============ EFFECT FOLDERS (cached) ============
 local EFFECT_FOLDERS = {
     "Misc/MuzzleFlashes", "Misc/SmokeClouds", "Misc/BurningEffects", "Misc/MolotovExplosionEffects",
     "Misc/FlamethrowerFlames", "Misc/FlamethrowerAirblasts", "Misc/DeflectHitEffects",
     "Misc/DeflectActiveEffects", "Misc/BlipEffects", "Misc/ChainsawParticles", "Misc/WarHornEffects",
     "Projectiles", "Throwables",
 }
-
-local effectCache = {}
-local effectCacheRoot = nil
+local effectCache, effectCacheRoot = {}, nil
 local function effectFolder(path)
     local assets = S.root.assets
     if effectCacheRoot ~= assets then effectCache, effectCacheRoot = {}, assets end
@@ -554,7 +504,6 @@ local function codeVms()
     cfCache.vms = { root = r, addr = addr, at = os.clock() }
     return addr
 end
-
 local function codeFolder(weapon)
     local vms = codeVms()
     if vms == 0 then return 0 end
@@ -569,7 +518,6 @@ local function codeFolder(weapon)
     return addr
 end
 
--- ============ DONORS ============
 local function buildDonors()
     local idx, budget, count = {}, 60000, 0
     local function walk(inst, depth)
@@ -592,12 +540,10 @@ local function buildDonors()
     walk(S.root.starter, 0)
     S.donors, S.donorsAt, S.donorMissed = idx, os.clock(), false
 end
-
 local function donorInUse(inst)
     for _, ap in pairs(S.applied) do for i = 1, #ap.names do if ap.names[i].a == inst or ap.names[i].b == inst then return true end end end
     return false
 end
-
 local function donor(name, pending)
     local r = S.root
     if r.starter == 0 or r.fallback or not S.donors then return 0 end
@@ -631,7 +577,6 @@ local function recordSwap(a, b, out)
     out[#out + 1] = { a = a, b = b, pa = pa, pb = pb }
     return true
 end
-
 local function redirectName(folder, key, pick, toDefault, out, missed)
     if folder == 0 or key == pick then return false end
     local k, p = findChild(folder, key), findChild(folder, pick)
@@ -642,11 +587,9 @@ local function redirectName(folder, key, pick, toDefault, out, missed)
     if d == 0 then missed[#missed + 1] = nameOf(folder) return false end
     return recordSwap(p ~= 0 and p or k, d, out)
 end
-
 local function isDefaultCodeFolder(folder, weapon, key)
     return folder ~= 0 and key == weapon and nameOf(folder) == weapon and findChild(folder, key) == 0
 end
-
 local function redirectCode(folder, weapon, key, pick, out, missed)
     if folder == 0 or key == pick then return false, false end
     if not isDefaultCodeFolder(folder, weapon, key) then
@@ -663,14 +606,12 @@ local function redirectCode(folder, weapon, key, pick, out, missed)
     if not isLoaded(p) then return false, true end
     return recordSwap(folder, p, out), false
 end
-
 local function missingNeededPart(weapon, base, pick)
     if weapon == "Flare Gun" then
         if findChild(findChild(base, "ItemVisual"), "Shell") ~= 0 and findChild(findChild(pick, "ItemVisual"), "Shell") == 0 then return true end
     end
     return false
 end
-
 local function templates(weapon, skin)
     local si = S.skinIndex[skin]
     if not si then return 0, 0 end
@@ -680,12 +621,10 @@ local function templates(weapon, skin)
     if ap and ap.skin == skin and ap.a ~= 0 and rp(ap.a + O.children) == ap.vb then base, pick = ap.b, ap.a end
     return base, pick
 end
-
 local function missingNeededPartByName(weapon, skin)
     local base, pick = templates(weapon, skin)
     return base ~= 0 and pick ~= 0 and missingNeededPart(weapon, base, pick)
 end
-
 local UNNAMED = { MeshPart = true, Primary = true, Part = true, _charm_attachment_model = true }
 local function modelFits(weapon, skin)
     if not S.skinIndex[skin] then return false end
@@ -699,7 +638,6 @@ local function modelFits(weapon, skin)
     return skin ~= "Keynade"
 end
 
--- ============ CORE APPLY / RESTORE ============
 function Core.restoreOverride(weapon) local ov = S.over[weapon] if not ov then return end Defs.restore(ov.writes) S.over[weapon] = nil S.journalDirty = true end
 function Core.restoreSwaps(weapon)
     local ap = S.applied[weapon]
@@ -717,7 +655,6 @@ function Core.restoreAll()
     for i = 1, #names do Core.restore(names[i]) end
     Cos.undoAll()
 end
-
 local function undoNames(list) for i = #list, 1, -1 do swapNames(list[i].a, list[i].b) end end
 
 function Core.apply(weapon, skinName)
@@ -765,25 +702,20 @@ function Core.apply(weapon, skinName)
     S.unsafe[weapon] = nil
     rec.codePrime = base ~= "" and codeModule ~= 0 and not isLoaded(codeModule) and isDefaultCodeFolder(folder, weapon, weapon)
     if rec.codeWait or rec.codePrime then rec.codeModule = codeModule end
-
     local va, vb = rp(wep + O.children), rp(skin + O.children)
     if not swapContents(wep, skin) then undoNames(rec.names) setStatus(false, "%s: the client refused the swap", skinName) return false end
     rec.a, rec.b, rec.va, rec.vb = wep, skin, va, vb
     S.applied[weapon] = rec
     S.journalDirty = true
-
     local effects = 0
-    for i = 1, #EFFECT_FOLDERS do
-        if redirectName(effectFolder(EFFECT_FOLDERS[i]), key, skinName, true, rec.names, rec.missed) then effects += 1 end
-    end
+    for i = 1, #EFFECT_FOLDERS do if redirectName(effectFolder(EFFECT_FOLDERS[i]), key, skinName, true, rec.names, rec.missed) then effects += 1 end end
     local missed = #rec.missed
     S.journalDirty = true
-
     local via = base == "" and weapon or base
-    if rec.codeWait then setStatus(true, "%s on the default %s - respawn to see it", skinName, weapon)
+    if rec.codeWait then setStatus(true, "%s on the default %s - respawn", skinName, weapon)
     elseif S.equipped[weapon] == nil then setStatus(true, "%s on %s - hold %s once, then re-equip", skinName, weapon, weapon)
-    elseif missed > 0 then setStatus(true, "%s via %s (%d effect sets, %d kept as %s) - respawn to see it", skinName, via, effects, missed, via)
-    else setStatus(true, "%s via %s (%d effect sets) - respawn to see it", skinName, via, effects) end
+    elseif missed > 0 then setStatus(true, "%s via %s (%d effect sets) - respawn", skinName, via, effects)
+    else setStatus(true, "%s via %s (%d effects) - respawn", skinName, via, effects) end
     return true
 end
 
@@ -800,13 +732,12 @@ function Core.checkSwaps()
     local loaded = {}
     for w, ap in pairs(S.applied) do if ap.codeWait and ap.codeModule ~= 0 and isLoaded(ap.codeModule) then loaded[#loaded + 1] = w end end
     for i = 1, #loaded do Core.restoreSwaps(loaded[i]) S.retry[loaded[i]] = nil end
-    for w, ap in pairs(S.applied) do if ap.codePrime and ap.codeModule ~= 0 and isLoaded(ap.codeModule) then ap.codePrime = false setStatus(true, "%s code loaded - switch back to default", ap.skin, w) end end
+    for w, ap in pairs(S.applied) do if ap.codePrime and ap.codeModule ~= 0 and isLoaded(ap.codeModule) then ap.codePrime = false setStatus(true, "%s code loaded - switch back", ap.skin, w) end end
     return #stale > 0 or #loaded > 0
 end
 
 local function defKey(weapon) local eq = S.equipped[weapon] if eq and eq ~= "" then return eq end return weapon end
 local SKIN_CODED = { Daggers = true, Crossbow = true, Chainsaw = true, RPG = true, Slingshot = true, Gunblade = true }
-
 local function blocked(weapon, skin, force)
     local eq = defKey(weapon)
     local ap = S.applied[weapon]
@@ -832,14 +763,14 @@ function Core.applyDefs(weapon, skin)
     local from = defKey(weapon)
     Core.restoreOverride(weapon)
     if from == skin then S.over[weapon] = { skin = skin, from = from, writes = {}, verifiedAt = os.clock() } return true, false end
-    setStatus(true, "loading %s animations/sounds...", skin)
+    setStatus(true, "loading %s animations...", skin)
     S.uiDirty = true
     task.wait(0.05)
     local writes, why = Defs.redirect(from, skin)
     if not writes then setStatus(false, "%s: %s", skin, why) return false, why == "definitions not loaded yet" end
     S.over[weapon] = { skin = skin, from = from, writes = writes, verifiedAt = os.clock() }
     S.journalDirty = true
-    setStatus(true, "%s on %s with animations/sounds - respawn", skin, weapon)
+    setStatus(true, "%s on %s with anims - respawn", skin, weapon)
     return true, false
 end
 
@@ -851,12 +782,10 @@ function Core.reconcile(force)
     for w, ap in pairs(S.applied) do if desired[w] ~= ap.skin then drop[w] = true end end
     for w, ov in pairs(S.over) do if desired[w] ~= ov.skin then drop[w] = true end end
     for w in pairs(drop) do Core.restore(w) changed = true end
-
     if S.root.starter ~= 0 and not S.root.fallback and next(desired) then
         if not S.donors or (S.donorMissed and os.clock() - S.donorsAt >= 3) then buildDonors() end
         if S.stopReq then return end
     end
-
     local now = os.clock()
     for w, skin in pairs(desired) do
         if blocked(w, skin, force) then
@@ -872,7 +801,6 @@ function Core.reconcile(force)
             end
         end
     end
-
     for w, skin in pairs(desired) do
         if S.stopReq then break end
         if not blocked(w, skin, false) then
@@ -916,13 +844,11 @@ function Core.reset(why)
     S.journalDirty, S.uiDirty = true, true
 end
 
--- ============ COSMETICS ============
 function Cos.folders(kind)
     if kind == "charm" then local r = S.root return findChild(r.assets, "Charms"), findChild(findChild(r.scripts, "Modules"), "Charms") end
     local rs = game:GetService("ReplicatedStorage")
     return findChild(findChild(rs and rs.Address or 0, "Modules"), "Finishers"), 0
 end
-
 function Cos.scan()
     for _, kind in ipairs({ "charm", "finisher" }) do
         local folder = Cos.folders(kind)
@@ -938,13 +864,11 @@ function Cos.scan()
         end
     end
 end
-
 function Cos.inPlace(rec)
     if rec.ka and (rp(rec.a + O.children) ~= rec.kb or rp(rec.b + O.children) ~= rec.ka) then return false end
     if rec.na and (rp(rec.ma + O.name) ~= rec.nb or rp(rec.mb + O.name) ~= rec.na) then return false end
     return true
 end
-
 function Cos.undo(kind, from)
     local rec = S.cos.applied[kind][from]
     if not rec then return end
@@ -952,7 +876,6 @@ function Cos.undo(kind, from)
     if rec.na and rp(rec.ma + O.name) == rec.nb and rp(rec.mb + O.name) == rec.na then swapNames(rec.ma, rec.mb) end
     S.cos.applied[kind][from] = nil
 end
-
 function Cos.undoAll()
     for kind, set in pairs(S.cos.applied) do
         local names = {}
@@ -960,12 +883,10 @@ function Cos.undoAll()
         for i = 1, #names do Cos.undo(kind, names[i]) end
     end
 end
-
 function Cos.busy(kind, from, to)
     for f, rec in pairs(S.cos.applied[kind]) do if f ~= from and (f == to or rec.to == from or rec.to == to) then return true end end
     return false
 end
-
 function Cos.apply(kind, from, to)
     local folder, mods = Cos.folders(kind)
     if folder == 0 then return false, "folder not loaded" end
@@ -991,7 +912,6 @@ function Cos.apply(kind, from, to)
     S.cos.applied[kind][from] = rec
     return true
 end
-
 function Cos.reconcile(force)
     local changed = false
     local now = os.clock()
@@ -1006,10 +926,8 @@ function Cos.reconcile(force)
                 if Cos.busy(kind, from, to) then S.cos.retry[key] = now + 2
                 else
                     local ok, why = Cos.apply(kind, from, to)
-                    if ok then
-                        changed, S.cos.retry[key] = true, nil
-                        if kind == "charm" then setStatus(true, "%s -> %s", from, to) else setStatus(true, "%s plays as %s", from, to) end
-                    else S.cos.retry[key] = now + 2 if force then setStatus(false, "%s -> %s: %s", from, to, tostring(why)) end end
+                    if ok then changed, S.cos.retry[key] = true, nil setStatus(true, "%s -> %s", from, to)
+                    else S.cos.retry[key] = now + 2 end
                 end
             end
         end
@@ -1018,7 +936,6 @@ function Cos.reconcile(force)
     return changed
 end
 
--- ============ LUAU TABLE READING ============
 local strCache, strCacheAt = {}, os.clock()
 local function tstr(p)
     if not okp(p) then return nil end
@@ -1029,7 +946,6 @@ local function tstr(p)
     strCache[p] = s
     return s
 end
-
 local function tfind(t, key)
     if not okp(t) then return nil end
     local lsz = tlsz(t)
@@ -1046,19 +962,16 @@ local function tfind(t, key)
     end
     return nil
 end
-
 local function tfindString(t, key)
     local n, v, vtt, ktt = tfind(t, key)
     if not n or vtt ~= ktt or not okp(v) or gctt(v) ~= vtt then return nil end
     return tstr(v)
 end
-
 local function tfindTable(t, key)
     local n, v, vtt, ktt = tfind(t, key)
     if not n or vtt == ktt or not okp(v) or gctt(v) ~= vtt or gctt(v) ~= gctt(t) then return nil end
     return v
 end
-
 local function keysOf(t)
     local lsz = tlsz(t)
     local node = rp(t + L.tNode)
@@ -1076,9 +989,7 @@ local function keysOf(t)
     return table.concat(names, ",")
 end
 
--- ============ GETGC CACHE (KEY OPTIMIZATION) ============
-local gcCache, gcCacheAt = {}, 0
-local GC_TTL = 2.0
+local gcCache, gcCacheAt, GC_TTL = {}, 0, 2.0
 local function gcgc(name)
     local now = os.clock()
     if now - gcCacheAt > GC_TTL then gcCache, gcCacheAt = {}, now end
@@ -1090,7 +1001,6 @@ local function gcgc(name)
     return hits
 end
 
--- ============ DEFS ============
 function Defs.slots(name)
     local out = {}
     local hits = gcgc(name)
@@ -1257,15 +1167,8 @@ function Defs.redirect(from, to)
     return writes
 end
 
-function Defs.stillApplied(writes)
-    for i = 1, #writes do if rp(writes[i].slot) ~= writes[i].value then return false end end
-    return true
-end
-
-function Defs.restore(writes)
-    for i = #writes, 1, -1 do local w = writes[i] if rp(w.slot) == w.value then wp(w.slot, w.orig) end end
-end
-
+function Defs.stillApplied(writes) for i = 1, #writes do if rp(writes[i].slot) ~= writes[i].value then return false end end return true end
+function Defs.restore(writes) for i = #writes, 1, -1 do local w = writes[i] if rp(w.slot) == w.value then wp(w.slot, w.orig) end end end
 function Defs.rebuilt(ov)
     strCache = {}
     local mine = {}
@@ -1307,7 +1210,6 @@ function Defs.harvestOwners(seed)
     return count
 end
 
--- ============ INVENTORY ============
 local Inv = { list = 0, searchedAt = -1000, wait = 30, suspect = false, ok = false, entries = {} }
 local function readEntries()
     local list = Inv.list
@@ -1331,7 +1233,6 @@ local function readEntries()
     if #out == 0 then return nil end
     return out
 end
-
 local function findInventory()
     Inv.list = 0
     strCache = {}
@@ -1351,7 +1252,6 @@ local function findInventory()
     Inv.list = 0
     return false
 end
-
 local function readInventory(allowSearch)
     local entries = readEntries()
     local since = os.clock() - Inv.searchedAt
@@ -1363,14 +1263,12 @@ local function readInventory(allowSearch)
     Inv.ok, Inv.entries = entries ~= nil, entries or {}
     return Inv.ok
 end
-
 local function setEquipped(weapon, cosmetic, changed, source)
     if S.equipped[weapon] == cosmetic then return end
     S.equipped[weapon] = cosmetic
     changed[#changed + 1] = weapon
     S.uiDirty = true
 end
-
 local function observeInventory(changed)
     local wset = {}
     for i = 1, #S.weapons do wset[S.weapons[i]] = true end
@@ -1386,7 +1284,6 @@ local function observeInventory(changed)
     end
     S.invWeapons = inv
 end
-
 local function observeHeld(changed)
     local ws = game:GetService("Workspace")
     local fp = findChild(findChild(ws and ws.Address or 0, "ViewModels"), "FirstPerson")
@@ -1412,9 +1309,7 @@ local function observeHeld(changed)
     end
 end
 
--- ============ TIMED / SETTLED ============
 local T = { checkAt = 0, invAt = 0, swapsAt = 0, recAt = 0, validAt = 0, cosAt = 0 }
-
 local function settled()
     for w, skin in pairs(S.desired) do
         local ap, ov = S.applied[w], S.over[w]
@@ -1427,7 +1322,6 @@ local function settled()
     return true
 end
 
--- ============ TICK ============
 local function tick()
     S.inTick = true
     local work = S.queue
@@ -1471,7 +1365,7 @@ local function tick()
     end
 
     if not rootValid(S.root) then if #work > 0 then setStatus(false, "Join a match.") end S.inTick = false return end
-    
+
     if (not S.offsetsOk or not S.loadedOk) and now - (T.validAt or 0) >= 3 then
         T.validAt = now
         if not S.offsetsOk or not S.rootValidated then
@@ -1530,9 +1424,7 @@ local function tick()
     end
 
     if not S.enabled then
-        if S.wasEnabled or next(S.applied) or next(S.over) or next(S.cos.applied.charm) or next(S.cos.applied.finisher) then
-            Core.restoreAll() S.journalDirty = true
-        end
+        if S.wasEnabled or next(S.applied) or next(S.over) or next(S.cos.applied.charm) or next(S.cos.applied.finisher) then Core.restoreAll() S.journalDirty = true end
         S.wasEnabled = false
         if S.journalDirty then writeJournal() end
         S.inTick = false return
@@ -1543,7 +1435,6 @@ local function tick()
     S.wasEnabled = true
 
     if now - T.swapsAt >= 2 then T.swapsAt = now if Core.checkSwaps() then force, S.needsWork = true, 10 end end
-
     if S.catalogGrew then S.catalogGrew = false if not S.ownersRetryAt then S.ownersTried = false end S.retry, S.defRetry, S.defFails, S.needsWork = {}, {}, {}, 10 end
 
     if force or desiredChanged or now - T.recAt >= (calm and 3 or 0.5) then
@@ -1559,7 +1450,6 @@ local function tick()
     S.inTick = false
 end
 
--- ============ PICK HANDLERS ============
 local function pick(weapon, name)
     if not weapon then return end
     if name == nil or name == "(default)" or S.desired[weapon] == name then
@@ -1573,7 +1463,6 @@ local function pick(weapon, name)
     S.desiredChanged, S.uiDirty, S.needsWork = true, true, 10
     savePicks()
 end
-
 local function pickCos(kind, from, to)
     local set = S.cos.desired[kind]
     if not from or not set then return end
@@ -1587,19 +1476,16 @@ local function pickCos(kind, from, to)
     S.desiredChanged, S.uiDirty, S.needsWork = true, true, 10
     saveCos()
 end
-
 local function uiKind()
     if UI.cat == "Charms" then return "charm" end
     if UI.cat == "Finishers" then return "finisher" end
     return nil
 end
-
 local function choose(sel, s, keep)
     local kind = uiKind()
     if kind then if keep and S.cos.desired[kind][sel] == s then return end pickCos(kind, sel, s)
     else if keep and S.desired[sel] == s then return end pick(sel, s) end
 end
-
 local function clearAll()
     S.cos.desired = { charm = {}, finisher = {} }
     saveCos()
@@ -1609,7 +1495,6 @@ local function clearAll()
     savePicks()
 end
 
--- ============ UI ============
 local COL = {
     black = Color3.fromRGB(0, 0, 0), edge = Color3.fromRGB(44, 44, 44), bg = Color3.fromRGB(17, 17, 17),
     box = Color3.fromRGB(22, 22, 22), rowHover = Color3.fromRGB(30, 30, 30), rowSel = Color3.fromRGB(35, 35, 35),
@@ -1617,17 +1502,10 @@ local COL = {
     text = Color3.fromRGB(190, 190, 190), dim = Color3.fromRGB(105, 105, 105), accent = Color3.fromRGB(154, 197, 39),
     warn = Color3.fromRGB(206, 164, 62), bad = Color3.fromRGB(214, 86, 86),
 }
-
-local WIN_W, WIN_H = 600, 414
-local ROWS = CFG.rows
-local ROW_H = 18
-local BOX_Y = 56
+local WIN_W, WIN_H, ROWS, ROW_H, BOX_Y = 600, 414, CFG.rows, 18, 56
 local LIST_Y = BOX_Y + 22
 local BOX_H = 22 + ROWS * ROW_H + 4
-local LEFT_X, LEFT_W = 10, 190
-local RIGHT_X, RIGHT_W = 208, 382
-local CHAR_W = 7
-
+local LEFT_X, LEFT_W, RIGHT_X, RIGHT_W, CHAR_W = 10, 190, 208, 382, 7
 local function safeget(t, k) local ok, v = pcall(function() return t[k] end) return ok and v or nil end
 
 local function mkSquare(rx, ry, w, h, color, z)
@@ -1636,7 +1514,6 @@ local function mkSquare(rx, ry, w, h, color, z)
     local it = { d = d, rx = rx, ry = ry, w = w, h = h, show = true, vis = false, color = color, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
-
 local function mkText(rx, ry, text, color)
     local d = Drawing.new("Text")
     d.Text = text d.Size = 13
@@ -1645,25 +1522,21 @@ local function mkText(rx, ry, text, color)
     local it = { d = d, rx = rx, ry = ry, show = true, vis = false, color = color, text = text, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
-
 local function setText(it, s) if it.text ~= s then it.text = s pcall(function() it.d.Text = s end) end end
 local function setColor(it, c) if it.color ~= c then it.color = c pcall(function() it.d.Color = c end) end end
 local function setShow(it, b) it.show = b end
 local function setRight(it, right, s) setText(it, s) local rx = right - #s * CHAR_W if it.rx ~= rx then it.rx = rx it.placed = false end end
 local function fit(s, px) local n = math.floor(px / CHAR_W) if #s <= n then return s end return string.sub(s, 1, math.max(1, n - 2)) .. ".." end
-
 local function textButton(rx, ry, label, fn)
     local b = { rx = rx - 5, ry = ry - 4, w = #label * CHAR_W + 10, h = 21, fn = fn, on = true, label = label }
     b.tx = mkText(rx, ry, label, COL.dim) UI.buttons[#UI.buttons + 1] = b return b
 end
-
 local function boxButton(rx, ry, label, fn)
     local w = #label * CHAR_W + 20
     local b = { rx = rx, ry = ry, w = w, h = 20, fn = fn, on = true, boxed = true }
     b.edge = mkSquare(rx, ry, w, 20, COL.edge, 52) b.sq = mkSquare(rx + 1, ry + 1, w - 2, 18, COL.btn, 53) b.tx = mkText(rx + 10, ry + 3, label, COL.text)
     UI.buttons[#UI.buttons + 1] = b return b
 end
-
 local function makeRow(x, w, i, fn)
     local y = LIST_Y + (i - 1) * ROW_H
     local b = { rx = x + 1, ry = y, w = w - 2, h = ROW_H, fn = fn, on = false, right = x + w - 10, textW = w - 20 }
@@ -1671,7 +1544,6 @@ local function makeRow(x, w, i, fn)
     b.tx = mkText(x + 10, y + 2, "", COL.text) b.mark = mkText(x + w - 40, y + 2, "", COL.dim)
     UI.buttons[#UI.buttons + 1] = b return b
 end
-
 local function makeBox(x, w)
     mkSquare(x, BOX_Y, w, BOX_H, COL.edge, 51) mkSquare(x + 1, BOX_Y + 1, w - 2, BOX_H - 2, COL.box, 52) mkSquare(x + 1, BOX_Y + 19, w - 2, 1, COL.edge, 53)
 end
@@ -1680,7 +1552,6 @@ local function buildUI()
     UI.cat, UI.wsel, UI.wpage, UI.spage, UI.wlist, UI.slist, UI.moved, UI.hover, UI.boxed = "All", nil, 1, 1, {}, {}, true, nil, {}
     mkSquare(0, 0, WIN_W, WIN_H, COL.black, 48) mkSquare(1, 1, WIN_W - 2, WIN_H - 2, COL.edge, 49) mkSquare(2, 2, WIN_W - 4, WIN_H - 4, COL.bg, 50) mkSquare(2, 2, WIN_W - 4, 2, COL.accent, 51)
     mkText(12, 12, "rivals", COL.bright) mkText(12 + 7 * CHAR_W, 12, "skinchanger", COL.accent)
-
     UI.modes = {}
     local modes = { { "skins", "All" }, { "charms", "Charms" }, { "finishers", "Finishers" } }
     local mx = WIN_W - 12
@@ -1695,7 +1566,6 @@ local function buildUI()
         b.cat, b.line = cat, mkSquare(mx, 27, #label * CHAR_W, 1, COL.accent, 52)
         UI.modes[#UI.modes + 1] = b mx -= 16
     end
-
     UI.filters = {}
     local fx = 12
     for i = 1, 8 do
@@ -1707,7 +1577,6 @@ local function buildUI()
     UI.hint = mkText(12, 36, "", COL.dim)
     makeBox(LEFT_X, LEFT_W) makeBox(RIGHT_X, RIGHT_W)
     UI.leftHead = mkText(LEFT_X + 10, BOX_Y + 4, "weapon", COL.dim) UI.rightHead = mkText(RIGHT_X + 10, BOX_Y + 4, "", COL.dim)
-
     local function pager(x, w, key)
         local right = x + w - 10
         local p = {}
@@ -1727,7 +1596,6 @@ local function buildUI()
         return p
     end
     UI.wpager, UI.spager = pager(LEFT_X, LEFT_W, "w"), pager(RIGHT_X, RIGHT_W, "s")
-
     UI.wrows, UI.srows = {}, {}
     for i = 1, ROWS do
         UI.wrows[i] = makeRow(LEFT_X, LEFT_W, i, function()
@@ -1739,19 +1607,16 @@ local function buildUI()
             if s and UI.wsel then choose(UI.wsel, s, false) end
         end)
     end
-
     local by = BOX_Y + BOX_H + 10
     UI.enable = { rx = 10, ry = by, w = 11 + 8 + 7 * CHAR_W, h = 20, on = true, fn = function() S.enabled = not S.enabled S.uiDirty = true S.needsWork = 10 end }
     mkSquare(10, by + 4, 11, 11, COL.edge, 52) mkSquare(11, by + 5, 9, 9, COL.box, 53)
     UI.enable.fill = mkSquare(12, by + 6, 7, 7, COL.accent, 54) UI.enable.tx = mkText(10 + 11 + 8, by + 3, "enabled", COL.text)
     UI.buttons[#UI.buttons + 1] = UI.enable
-
     local labels = { { "clear all", function() clearAll() end }, { "restore", function() if UI.wsel then choose(UI.wsel, "(default)", false) end end } }
     local bx = WIN_W - 10
     for i = 1, #labels do local w = #labels[i][1] * CHAR_W + 20 bx -= w UI.boxed[#UI.boxed + 1] = boxButton(bx, by, labels[i][1], labels[i][2]) bx -= 6 end
     mkSquare(10, by + 30, WIN_W - 20, 1, COL.edge, 51) UI.dot = mkSquare(12, by + 43, 5, 5, COL.accent, 52)
     UI.status1 = mkText(24, by + 38, "", COL.text) UI.status2 = mkText(24, by + 53, "", COL.text)
-
     local cam = workspace.CurrentCamera
     local vs = cam and safeget(cam, "ViewportSize")
     if vs and vs.X and vs.X > WIN_W and vs.Y > WIN_H then UI.x, UI.y = math.floor((vs.X - WIN_W) / 2), math.floor((vs.Y - WIN_H) / 2) end
@@ -1762,7 +1627,6 @@ local function styleRow(row, shown, hover, chosen, textColor)
     setShow(row.tx, shown) setShow(row.mark, shown) setShow(row.bar, shown and chosen) setShow(row.sq, shown and (hover or chosen))
     if shown then setColor(row.sq, chosen and COL.rowSel or COL.rowHover) setColor(row.tx, textColor) end
 end
-
 local function stylePager(p, page, pages)
     local many = pages > 1
     p.prev.on, p.next.on = many, many
@@ -1772,7 +1636,6 @@ local function stylePager(p, page, pages)
         setColor(p.prev.tx, UI.hover == p.prev and COL.bright or COL.dim) setColor(p.next.tx, UI.hover == p.next and COL.bright or COL.dim)
     end
 end
-
 local function refreshUI()
     S.uiDirty = false
     local kind = uiKind()
@@ -1789,7 +1652,6 @@ local function refreshUI()
     UI.wlist = wl
     local wpages = math.max(1, math.ceil(#wl / ROWS))
     UI.wpage = math.clamp(UI.wpage, 1, wpages)
-
     for i = 1, #UI.modes do
         local b = UI.modes[i]
         local active = (b.cat == "All" and kind == nil) or b.cat == UI.cat
@@ -1803,7 +1665,6 @@ local function refreshUI()
     setShow(UI.hint, kind ~= nil)
     if kind then setText(UI.hint, "left: the " .. kind .. " you have    right: what it shows as") end
     setText(UI.leftHead, kind and ("equipped " .. kind) or "weapon")
-
     for i = 1, ROWS do
         local idx = (UI.wpage - 1) * ROWS + i
         local w = wl[idx]
@@ -1824,7 +1685,6 @@ local function refreshUI()
         end
     end
     stylePager(UI.wpager, UI.wpage, wpages)
-
     local sel = UI.wsel
     local sl = {}
     if sel then
@@ -1836,7 +1696,6 @@ local function refreshUI()
     UI.slist = sl
     local spages = math.max(1, math.ceil(#sl / ROWS))
     UI.spage = math.clamp(UI.spage, 1, spages)
-
     local headW = RIGHT_W - 20 - (spages > 1 and 11 * CHAR_W or 0)
     if kind then setText(UI.rightHead, sel and fit(string.lower(sel) .. " shows as", headW) or "shows as")
     elseif sel then
@@ -1844,7 +1703,6 @@ local function refreshUI()
         local eqText = eq == nil and "hold it once" or (eq == "" and "default" or eq)
         setText(UI.rightHead, fit("skin  /  equipped: " .. string.lower(eqText), headW))
     else setText(UI.rightHead, "skin") end
-
     for i = 1, ROWS do
         local idx = (UI.spage - 1) * ROWS + i
         local s = sl[idx]
@@ -1870,14 +1728,12 @@ local function refreshUI()
         end
     end
     stylePager(UI.spager, UI.spage, spages)
-
     setShow(UI.enable.fill, S.enabled)
     setColor(UI.enable.tx, UI.hover == UI.enable and COL.bright or COL.text)
     for i = 1, #UI.boxed do
         local b = UI.boxed[i]
         setColor(b.sq, UI.hover == b and COL.btnHover or COL.btn) setColor(b.tx, UI.hover == b and COL.bright or COL.text)
     end
-
     local st = S.status or ""
     local max = math.floor((WIN_W - 36) / CHAR_W)
     local a, b = st, ""
@@ -1889,7 +1745,6 @@ local function refreshUI()
     setText(UI.status1, a) setText(UI.status2, b)
     setColor(UI.dot, S.statusOk and COL.accent or COL.bad)
 end
-
 local function placeUI()
     local moved = UI.moved
     UI.moved = false
@@ -1904,19 +1759,18 @@ local function placeUI()
     end
 end
 
+-- Dedicated UI thread — NEVER blocked by tick, NEVER wrapped in pcall that swallows wait
 local function uiLoop()
     local mouse, prevDown, prevKeys, refreshAt = nil, false, {}, 0
     local dragging, dox, doy = false, 0, 0
-
     local function edge(vk)
         local d = iskeypressed(vk) == true
         local e = d and not prevKeys[vk]
         prevKeys[vk] = d
         return e
     end
-
     while S.running and not S.dead do
-        pcall(function()
+        local ok, err = pcall(function()
             if not mouse then
                 local lp = Players.LocalPlayer
                 mouse = lp and lp:GetMouse()
@@ -1924,36 +1778,43 @@ local function uiLoop()
             end
             local active = isrbxactive() == true
             local toggled = edge(CFG.toggleKey)
-            if toggled and active then UI.open = not UI.open S.uiDirty = true end
+            if toggled then
+                UI.open = not UI.open
+                S.uiDirty = true
+                UI.moved = true
+            end
+            if not UI.open then
+                prevDown = ismouse1pressed() == true
+                return
+            end
             local mdown = ismouse1pressed() == true
             local hover = nil
             local mx, my = mouse.X, mouse.Y
             local inside = mx >= UI.x and mx < UI.x + WIN_W and my >= UI.y and my < UI.y + WIN_H
-
-            if UI.open and active then
+            if active then
                 if not dragging and mdown and not prevDown and inside then
                     local rx, ry = mx - UI.x, my - UI.y
                     if ry < 40 then dragging, dox, doy = true, rx, ry end
                 end
-                if dragging and mdown then
-                    local nx, ny = mx - dox, my - doy
-                    if UI.x ~= nx or UI.y ~= ny then UI.x, UI.y, UI.moved = nx, ny, true end
-                elseif dragging and not mdown then dragging = false end
-
-                if not dragging then
-                    if mdown and not prevDown and inside then
+                if dragging then
+                    if mdown then
+                        local nx, ny = mx - dox, my - doy
+                        if UI.x ~= nx or UI.y ~= ny then UI.x, UI.y, UI.moved = nx, ny, true end
+                    else
+                        dragging = false
+                    end
+                elseif inside then
+                    if mdown and not prevDown then
                         local rx, ry = mx - UI.x, my - UI.y
                         for i = #UI.buttons, 1, -1 do
                             local b = UI.buttons[i]
                             if b.on and rx >= b.rx and rx < b.rx + b.w and ry >= b.ry and ry < b.ry + b.h then if b.fn then pcall(b.fn) end break end
                         end
                     end
-                    if inside then
-                        local rx, ry = mx - UI.x, my - UI.y
-                        for i = #UI.buttons, 1, -1 do
-                            local b = UI.buttons[i]
-                            if b.on and rx >= b.rx and rx < b.rx + b.w and ry >= b.ry and ry < b.ry + b.h then hover = b break end
-                        end
+                    local rx, ry = mx - UI.x, my - UI.y
+                    for i = #UI.buttons, 1, -1 do
+                        local b = UI.buttons[i]
+                        if b.on and rx >= b.rx and rx < b.rx + b.w and ry >= b.ry and ry < b.ry + b.h then hover = b break end
                     end
                 end
             end
@@ -1962,24 +1823,36 @@ local function uiLoop()
             if S.uiDirty and os.clock() - refreshAt >= 0.033 then refreshAt = os.clock() refreshUI() end
             placeUI()
         end)
+        if not ok then log("ui: %s", tostring(err)) end
         task.wait()
+    end
+end
+
+-- Dedicated tick thread — yields freely, never blocks UI
+local function tickLoop()
+    while S.running and not S.dead do
+        local ok, err = pcall(tick)
+        if not ok then log("tick: %s", tostring(err)) end
+        local wait = (S.needsWork > 0) and 0.15 or (S.wasEnabled and 0.5 or 2.0)
+        task.wait(wait)
     end
 end
 
 pcall(loadPicks) pcall(loadCos)
 task.spawn(function() buildUI() S.uiDirty = true end)
-task.spawn(function()
-    while S.running and not S.dead do
-        pcall(tick)
-        local wait = (S.needsWork > 0) and 0.15 or (S.wasEnabled and 0.5 or 2.0)
-        task.wait(wait)
-    end
-end)
+task.spawn(tickLoop)
 task.spawn(uiLoop)
 
 local API = {}
-API.stop = function() if S.stopReq then return end S.stopReq = true S.dead = true S.running = false Core.restoreAll() pcall(writeJournal) for i = 1, #UI.items do pcall(function() UI.items[i].d:Remove() end) end end
-API.toggle = function() UI.open = not UI.open S.uiDirty = true end
+API.stop = function()
+    if S.stopReq then return end
+    S.stopReq, S.dead, S.running = true, true, false
+    pcall(Core.restoreAll)
+    pcall(writeJournal)
+    for i = 1, #UI.items do pcall(function() UI.items[i].d:Remove() end) end
+    UI.items = {}
+end
+API.toggle = function() UI.open = not UI.open S.uiDirty = true UI.moved = true end
 API.getLog = function() return table.concat(S.log, "\n") end
 
 _G.RivalsSkins = API
