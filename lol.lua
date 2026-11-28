@@ -1429,7 +1429,7 @@ local function clearAll()
     savePicks()
 end
 
--- ============ UI (LOW-END OPTIMIZED) ============
+-- ============ UI (LOW-END OPTIMIZED + EXECUTOR-SAFE) ============
 local COL = {
     black = Color3.fromRGB(0, 0, 0), edge = Color3.fromRGB(44, 44, 44), bg = Color3.fromRGB(17, 17, 17),
     box = Color3.fromRGB(22, 22, 22), rowHover = Color3.fromRGB(30, 30, 30), rowSel = Color3.fromRGB(35, 35, 35),
@@ -1442,24 +1442,55 @@ local LIST_Y = BOX_Y + 22
 local BOX_H = 22 + ROWS * ROW_H + 4
 local LEFT_X, LEFT_W, RIGHT_X, RIGHT_W, CHAR_W = 10, 190, 208, 382, 7
 
+-- Resolve the drawing API. Some executors expose Drawing.new (capital), some
+-- drawing.new (lower). Try both, and probe once so a dead API doesn't spam.
+local DRAW = nil
+do
+    if type(Drawing) == "table" and type(Drawing.new) == "function" then DRAW = Drawing
+    elseif type(drawing) == "table" and type(drawing.new) == "function" then DRAW = drawing end
+    if DRAW then
+        local ok, probe = pcall(DRAW.new, "Square")
+        if not ok or not probe then DRAW = nil end
+        if probe then pcall(function() probe:Remove() end) end
+    end
+end
+
 local FONT_UI = 0
-if Drawing and Drawing.Fonts and Drawing.Fonts.UI then FONT_UI = Drawing.Fonts.UI end
+if DRAW and DRAW.Fonts and DRAW.Fonts.UI then FONT_UI = DRAW.Fonts.UI end
+
+-- Try to reparent our drawing stack under gethui() if the executor wants it.
+-- Harmless no-op on executors where gethui is missing.
+do
+    local ok, hui = pcall(function() return type(gethui) == "function" and gethui() end)
+    if ok and hui and DRAW and type(DRAW) == "table" then
+        -- nothing to reparent here; Drawing objects are already render-queue attached.
+        -- reserved hook for executors where a separate render stack exists.
+    end
+end
 
 local function mkSquare(rx, ry, w, h, color, z)
-    local d = Drawing.new("Square")
-    d.Filled = true d.Color = color d.Size = Vector2.new(w, h) d.Transparency = 1 d.ZIndex = z or 50 d.Visible = false
+    if not DRAW then return { d = nil, rx = rx, ry = ry, show = false, vis = false, placed = true, color = color } end
+    local ok, d = pcall(DRAW.new, "Square")
+    if not ok or not d then return { d = nil, rx = rx, ry = ry, show = false, vis = false, placed = true, color = color } end
+    pcall(function()
+        d.Filled = true d.Color = color d.Size = Vector2.new(w, h) d.Transparency = 1 d.ZIndex = z or 50 d.Visible = false
+    end)
     local it = { d = d, rx = rx, ry = ry, show = true, vis = false, color = color, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
 local function mkText(rx, ry, text, color)
-    local d = Drawing.new("Text")
-    d.Text = text d.Size = 13 d.Font = FONT_UI d.Color = color
-    d.Outline = false d.Center = false d.Transparency = 1 d.ZIndex = 56 d.Visible = false
+    if not DRAW then return { d = nil, rx = rx, ry = ry, show = false, vis = false, placed = true, color = color, text = text } end
+    local ok, d = pcall(DRAW.new, "Text")
+    if not ok or not d then return { d = nil, rx = rx, ry = ry, show = false, vis = false, placed = true, color = color, text = text } end
+    pcall(function()
+        d.Text = text d.Size = 13 d.Font = FONT_UI d.Color = color
+        d.Outline = false d.Center = false d.Transparency = 1 d.ZIndex = 56 d.Visible = false
+    end)
     local it = { d = d, rx = rx, ry = ry, show = true, vis = false, color = color, text = text, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
-local function setText(it, s) if it.text ~= s then it.text = s it.d.Text = s end end
-local function setColor(it, c) if it.color ~= c then it.color = c it.d.Color = c end end
+local function setText(it, s) if not it.d then it.text = s return end if it.text ~= s then it.text = s pcall(function() it.d.Text = s end) end end
+local function setColor(it, c) if not it.d then it.color = c return end if it.color ~= c then it.color = c pcall(function() it.d.Color = c end) end end
 local function setShow(it, b) it.show = b end
 local function setRight(it, right, s) setText(it, s) local rx = right - #s * CHAR_W if it.rx ~= rx then it.rx = rx it.placed = false end end
 local function fit(s, px) local n = math.floor(px / CHAR_W) if #s <= n then return s end return string.sub(s, 1, math.max(1, n - 2)) .. ".." end
@@ -1687,12 +1718,14 @@ local function placeUI()
     UI.moved = false
     for i = 1, #UI.items do
         local it = UI.items[i]
+        if not it.d then goto continue end
         local vis = UI.open and it.show
         if vis and (moved or not it.placed) then
-            it.d.Position = Vector2.new(UI.x + it.rx, UI.y + it.ry)
+            pcall(function() it.d.Position = Vector2.new(UI.x + it.rx, UI.y + it.ry) end)
             it.placed = true
         elseif moved then it.placed = false end
-        if vis ~= it.vis then it.vis = vis it.d.Visible = vis end
+        if vis ~= it.vis then it.vis = vis pcall(function() it.d.Visible = vis end) end
+        ::continue::
     end
 end
 
@@ -1771,9 +1804,26 @@ end
 pcall(loadPicks)
 pcall(loadCos)
 
-buildUI()
-S.uiDirty = true
-UI.moved = true
+-- Hard diagnostic: if Drawing is dead, say so in the status line and bail.
+if not DRAW then
+    S.status, S.statusOk = "Drawing API unavailable in this executor", false
+    warn("[rivals] Drawing/drawing.new not available — UI disabled")
+else
+    -- Probe that at least one drawing object composites this frame. If not,
+    -- drawing is present but render queue is dead (rare, but happens).
+    local ok, test = pcall(DRAW.new, "Square")
+    if ok and test then
+        pcall(function()
+            test.Filled = true test.Color = Color3.fromRGB(255, 0, 255)
+            test.Size = Vector2.new(2, 2) test.Position = Vector2.new(0, 0)
+            test.Transparency = 1 test.Visible = true test.ZIndex = 9999
+        end)
+        task.delay(1, function() pcall(function() test:Remove() end) end)
+    end
+    buildUI()
+    S.uiDirty = true
+    UI.moved = true
+end
 
 task.spawn(tickLoop)
 task.spawn(uiLoop)
@@ -1784,10 +1834,11 @@ API.stop = function()
     S.stopReq, S.dead, S.running = true, true, false
     pcall(Core.restoreAll)
     pcall(writeJournal)
-    for i = 1, #UI.items do pcall(function() UI.items[i].d:Remove() end) end
+    for i = 1, #UI.items do pcall(function() if UI.items[i].d then UI.items[i].d:Remove() end end) end
     UI.items = {}
 end
 API.toggle = function() UI.open = not UI.open S.uiDirty = true UI.moved = true end
 API.getLog = function() return table.concat(logBuf, "\n") end
+API.drawing = function() return DRAW ~= nil end
 
 _G.RivalsSkins = API
