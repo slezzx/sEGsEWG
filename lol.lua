@@ -884,6 +884,9 @@ function Cos.reconcile(force)
 end
 
 local strCache, strCacheAt = {}, os.clock()
+local function ru32(a) return memory_read("uint", a) or 0 end
+local function tlsz(t) return rb(t + L.tLsz) end
+local function gctt(p) return rb(p + L.gcTT) % 16 end
 local function tstr(p)
     if not okp(p) then return nil end
     local c = strCache[p] if c then return c end
@@ -1439,7 +1442,6 @@ local LIST_Y = BOX_Y + 22
 local BOX_H = 22 + ROWS * ROW_H + 4
 local LEFT_X, LEFT_W, RIGHT_X, RIGHT_W, CHAR_W = 10, 190, 208, 382, 7
 
--- Cache font lookup once at boot
 local FONT_UI = 0
 if Drawing and Drawing.Fonts and Drawing.Fonts.UI then FONT_UI = Drawing.Fonts.UI end
 
@@ -1694,10 +1696,10 @@ local function placeUI()
     end
 end
 
--- 30 fps UI loop (down from 60) — halves Drawing API load on low-end
 local function uiLoop()
     local mouse, prevDown, prevKeys, refreshAt = nil, false, {}, 0
     local dragging, dox, doy = false, 0, 0
+    local first = true
     while S.running and not S.dead do
         local ok, err = pcall(function()
             if not mouse then
@@ -1745,7 +1747,11 @@ local function uiLoop()
             end
             if UI.hover ~= hover then UI.hover = hover S.uiDirty = true end
             prevDown = mdown
-            if S.uiDirty and os.clock() - refreshAt >= 0.033 then refreshAt = os.clock() refreshUI() end
+            if (first or S.uiDirty) and os.clock() - refreshAt >= 0.033 then
+                refreshAt = os.clock()
+                refreshUI()
+                first = false
+            end
             placeUI()
         end)
         if not ok then log("ui: %s", tostring(err)) end
@@ -1753,7 +1759,6 @@ local function uiLoop()
     end
 end
 
--- Adaptive tick — 0.2s when working, 2s when idle
 local function tickLoop()
     while S.running and not S.dead do
         local ok, err = pcall(tick)
@@ -1763,8 +1768,13 @@ local function tickLoop()
     end
 end
 
-pcall(loadPicks) pcall(loadCos)
-task.spawn(function() buildUI() S.uiDirty = true end)
+pcall(loadPicks)
+pcall(loadCos)
+
+buildUI()
+S.uiDirty = true
+UI.moved = true
+
 task.spawn(tickLoop)
 task.spawn(uiLoop)
 
