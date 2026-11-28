@@ -4,41 +4,41 @@ if PREV and PREV.stop then pcall(PREV.stop) end
 local CFG = {
     toggleKey = 0xA1,
     dir = "rivals_skins",
-    rows = 14,
+    rows = 12,
     startOpen = true,
 }
 
 local Players = game:GetService("Players")
-
 local O = { children = 0x70, parent = 0x60, name = 0x68, primary = 0x240, scale = 0x12c }
 
 local S = {
     running = true, dead = false, stopReq = false,
-    enabled = true, status = "starting", statusOk = true, uiDirty = true,
+    enabled = true, status = "loading...", statusOk = true, uiDirty = true,
     desired = {}, applied = {},
-    weapons = {}, skins = {}, skinIndex = {}, skinsByWeapon = {},
+    weapons = {}, skinIndex = {}, skinsByWeapon = {},
+    scannedFolders = {},
     root = nil, world = 0, log = {}, needsWork = 0,
 }
 
-local UI = { items = {}, buttons = {}, x = 240, y = 120, open = true, hover = nil, moved = true }
+local UI = { items = {}, buttons = {}, x = 280, y = 140, open = true, hover = nil, moved = true }
 
 local function log(fmt, ...)
     local ok, msg = pcall(string.format, fmt, ...)
     if not ok then msg = tostring(fmt) end
     local t = S.log
-    t[#t + 1] = string.format("%.1f %s", os.clock(), msg)
-    if #t > 200 then table.remove(t, 1) end
+    t[#t + 1] = string.format("%.2f %s", os.clock(), msg)
+    if #t > 150 then table.remove(t, 1) end
 end
 
 local function setStatus(ok, fmt, ...)
     local good, msg = pcall(string.format, fmt, ...)
     if not good then msg = tostring(fmt) end
     if S.status ~= msg or S.statusOk ~= ok then
-        S.status = msg; S.statusOk = ok; S.uiDirty = true
+        S.status = msg S.statusOk = ok S.uiDirty = true
     end
 end
 
--- ============ MEMORY PRIMITIVES ============
+-- Memory primitives
 local function rp(a) return memory_read("uintptr", a) or 0 end
 local function wp(a, v) memory_write("uintptr", a, v) end
 local function rb(a) return memory_read("byte", a) or 0 end
@@ -131,6 +131,7 @@ end
 
 local function parentOf(inst) if not okp(inst) then return 0 end return rp(inst + O.parent) end
 
+-- Optimized swap: single pass over both children lists
 local function swapContents(a, b)
     if not okp(a) or not okp(b) or a == b then return false end
     local cs = O.children
@@ -140,10 +141,11 @@ local function swapContents(a, b)
     local sa, sb = kids(a), kids(b)
     if not sa or not sb then return false end
 
+    local par = O.parent
     wp(a + cs, cb0) wp(a + cs + 8, cb1)
     wp(b + cs, ca0) wp(b + cs + 8, ca1)
-    for i = 1, #sb do wp(sb[i] + O.parent, a) end
-    for i = 1, #sa do wp(sa[i] + O.parent, b) end
+    for i = 1, #sb do wp(sb[i] + par, a) end
+    for i = 1, #sa do wp(sa[i] + par, b) end
 
     local pp = O.primary
     local pa0, pa1 = rp(a + pp), rp(a + pp + 8)
@@ -161,7 +163,7 @@ local function swapContents(a, b)
     return true
 end
 
--- ============ RESOLVE ROOT ============
+-- Root resolution
 local function resolve()
     local r = { datamodel = game.Address or 0, player = 0, scripts = 0, assets = 0, viewmodels = 0, weapons = 0 }
     local lp = Players.LocalPlayer
@@ -182,7 +184,7 @@ end
 
 local function rootValid(r) return r ~= nil and r.viewmodels ~= 0 and r.weapons ~= 0 end
 
--- ============ CATALOG SCAN (one pass, no getgc) ============
+-- Lazy catalog
 local CATEGORY = {}
 local CATEGORIES = { "All", "Rifles", "Marksman", "Shotguns", "Pistols", "Heavy", "Melee", "Utility" }
 do
@@ -195,64 +197,59 @@ do
     cat("Melee", "Knife|Katana|Fists|Battle Axe|Maul|Chainsaw|Scythe|Spear|Trowel|Riot Shield")
 end
 
-local function scan()
+local function scanWeapons()
     local r = S.root
     if not rootValid(r) then return end
-    local weapons, skins = {}, {}
-
+    local weapons = {}
     local wk = kids(r.weapons) or {}
-    local wset = {}
     for i = 1, #wk do
         local n = nameFresh(wk[i])
-        if n ~= "" and n ~= "Unobtainable" then
-            weapons[#weapons + 1] = n
-            wset[n] = true
-        end
+        if n ~= "" and n ~= "Unobtainable" then weapons[#weapons + 1] = n end
     end
     table.sort(weapons)
+    S.weapons = weapons
+    S.skinIndex = {}
+    S.skinsByWeapon = {}
+    S.scannedFolders = {}
+    S.uiDirty = true
+    setStatus(true, "%d weapons - pick one", #weapons)
+end
 
-    -- Single pass over folders, collecting children directly without recursion into skin folders
-    local folders = kids(r.viewmodels) or {}
-    local seenSkin = {}
-    for f = 1, #folders do
-        local fname = nameFresh(folders[f])
-        if fname ~= "" and fname ~= "Weapons" and fname ~= "WIP" and fname ~= "Unobtainable" then
-            local skinKids = kids(folders[f]) or {}
-            for i = 1, #skinKids do
-                local sname = nameFresh(skinKids[i])
-                if sname ~= "" then
-                    local key = fname .. "/" .. sname
-                    if not seenSkin[key] then
-                        seenSkin[key] = true
-                        skins[#skins + 1] = { name = sname, folder = fname, weapon = wset[fname] and fname or "" }
-                    end
-                end
+local function scanFolder(folderName)
+    if S.scannedFolders[folderName] then return end
+    S.scannedFolders[folderName] = true
+    local r = S.root
+    if not rootValid(r) then return end
+
+    local folder = findChild(r.viewmodels, folderName)
+    if folder == 0 then
+        -- Try Base prefix
+        folder = findChild(r.viewmodels, "Base" .. folderName)
+    end
+    if folder == 0 then
+        S.skinsByWeapon[folderName] = {}
+        S.uiDirty = true
+        return
+    end
+
+    local sk = kids(folder) or {}
+    local list = {}
+    local wset = S.skinIndex
+    for i = 1, #sk do
+        local name = nameFresh(sk[i])
+        if name ~= "" then
+            list[#list + 1] = name
+            if not wset[name] then
+                S.skinIndex[name] = { name = name, folder = folderName, weapon = folderName }
             end
         end
     end
-
-    table.sort(skins, function(a, b)
-        if a.name ~= b.name then return a.name < b.name end
-        return a.folder < b.folder
-    end)
-
-    local index, byWeapon = {}, {}
-    for i = 1, #skins do
-        if not index[skins[i].name] then index[skins[i].name] = skins[i] end
-        local w = skins[i].weapon
-        if w ~= "" then
-            local t = byWeapon[w]
-            if not t then t = {} byWeapon[w] = t end
-            t[#t + 1] = skins[i].name
-        end
-    end
-
-    S.weapons, S.skins, S.skinIndex, S.skinsByWeapon = weapons, skins, index, byWeapon
+    table.sort(list)
+    S.skinsByWeapon[folderName] = list
     S.uiDirty = true
-    setStatus(true, "%d weapons, %d skins - pick a weapon, then a skin", #weapons, #skins)
 end
 
--- ============ APPLY (model swap only) ============
+-- Apply / restore
 local function restoreSwaps(weapon)
     local ap = S.applied[weapon]
     if not ap then return end
@@ -263,39 +260,42 @@ local function restoreSwaps(weapon)
 end
 
 local function apply(weapon, skinName)
-    local info = S.skinIndex[skinName]
-    if not info then setStatus(false, "%s is not loaded yet", skinName) return false end
-
-    -- Kick any existing application of the same skin on another weapon
     for w, ap in pairs(S.applied) do
         if ap.skin == skinName and w ~= weapon then restoreSwaps(w) end
     end
     restoreSwaps(weapon)
 
     local r = S.root
+    if not rootValid(r) then setStatus(false, "join a match first") return false end
+
+    -- Resolve skin folder
+    local si = S.skinIndex[skinName]
+    local folder = si and si.folder or weapon
+    local skin = findChild(findChild(r.viewmodels, folder), skinName)
+    if skin == 0 then
+        skin = findChild(findChild(r.viewmodels, "Base" .. weapon), skinName)
+    end
+    if skin == 0 then setStatus(false, "%s not loaded", skinName) return false end
+
     local wep = findChild(r.weapons, weapon)
-    if wep == 0 then setStatus(false, "%s template not found", weapon) return false end
-    local skin = findChild(findChild(r.viewmodels, info.folder), skinName)
-    if skin == 0 then setStatus(false, "%s is not loaded yet", skinName) return false end
+    if wep == 0 then setStatus(false, "%s not found", weapon) return false end
 
     local va = rp(wep + O.children)
     local vb = rp(skin + O.children)
     if not swapContents(wep, skin) then
-        setStatus(false, "%s: the client refused the swap", skinName)
+        setStatus(false, "%s: swap refused", skinName)
         return false
     end
     S.applied[weapon] = { skin = skinName, a = wep, b = skin, va = va, vb = vb }
-    setStatus(true, "%s on %s - respawn to see it", skinName, weapon)
+    setStatus(true, "%s -> %s  (respawn)", weapon, skinName)
     return true
 end
 
 local function restoreAll()
-    local names = {}
-    for w in pairs(S.applied) do names[#names + 1] = w end
-    for i = 1, #names do restoreSwaps(names[i]) end
+    for w in pairs(S.applied) do restoreSwaps(w) end
 end
 
--- ============ STATE PERSISTENCE ============
+-- Persistence
 local function savePicks()
     local names = {}
     for w in pairs(S.desired) do names[#names + 1] = w end
@@ -311,13 +311,10 @@ local function loadPicks()
     if not ok or type(text) ~= "string" then return end
     for item in string.gmatch(text, "[^|]+") do
         local c = string.find(item, ":", 1, true)
-        if c and c > 1 and c < #item then
-            S.desired[string.sub(item, 1, c - 1)] = string.sub(item, c + 1)
-        end
+        if c and c > 1 and c < #item then S.desired[string.sub(item, 1, c - 1)] = string.sub(item, c + 1) end
     end
 end
 
--- ============ PICK HANDLERS ============
 local function pick(weapon, name)
     if not weapon then return end
     if name == nil or name == "(default)" or S.desired[weapon] == name then
@@ -328,8 +325,7 @@ local function pick(weapon, name)
         S.desired[weapon] = name
         apply(weapon, name)
     end
-    S.uiDirty = true
-    S.needsWork = 10
+    S.uiDirty = true S.needsWork = 4
     savePicks()
 end
 
@@ -340,48 +336,38 @@ local function clearAll()
     savePicks()
 end
 
--- ============ BACKGROUND TICK (mostly idle) ============
-local tickAt = 0
+-- Tick
 local function tick()
     local dm = game.Address or 0
     if not okp(dm) then
         if rootValid(S.root) then restoreAll() S.root = nil end
         return
     end
-
     if dm ~= S.world then
-        if S.world ~= 0 then
-            restoreAll()
-            S.applied = {}
-        end
+        if S.world ~= 0 then restoreAll() S.applied = {} end
         S.world = dm
         S.root = resolve()
-        S.needsWork = 10
-        if rootValid(S.root) then scan()
-        else setStatus(false, "Join a match.") end
+        S.needsWork = 4
+        if rootValid(S.root) then scanWeapons() else setStatus(false, "Join a match.") end
         return
     end
-
-    -- Cheap re-resolve if the viewmodels tree was rebuilt
     if rootValid(S.root) then
         if parentOf(S.root.weapons) ~= S.root.viewmodels or nameFresh(S.root.viewmodels) ~= "ViewModels" then
-            restoreAll()
-            S.applied = {}
+            restoreAll() S.applied = {}
             S.root = resolve()
-            if rootValid(S.root) then scan() else S.root = nil end
+            if rootValid(S.root) then scanWeapons() else S.root = nil end
+            return
         end
     elseif okp(S.root and S.root.assets) then
         S.root = resolve()
-        if rootValid(S.root) then scan() end
+        if rootValid(S.root) then scanWeapons() end
+        return
     end
 
-    -- If user has picks and they aren't applied yet, apply them
     if S.enabled and S.needsWork > 0 then
         for w, skin in pairs(S.desired) do
             local ap = S.applied[w]
-            if not ap or ap.skin ~= skin then
-                apply(w, skin)
-            end
+            if not ap or ap.skin ~= skin then apply(w, skin) end
         end
         S.needsWork = S.needsWork - 1
     end
@@ -389,16 +375,35 @@ end
 
 -- ============ UI ============
 local COL = {
-    black = Color3.fromRGB(0, 0, 0), edge = Color3.fromRGB(44, 44, 44), bg = Color3.fromRGB(17, 17, 17),
-    box = Color3.fromRGB(22, 22, 22), rowHover = Color3.fromRGB(30, 30, 30), rowSel = Color3.fromRGB(35, 35, 35),
-    btn = Color3.fromRGB(28, 28, 28), btnHover = Color3.fromRGB(38, 38, 38), bright = Color3.fromRGB(235, 235, 235),
-    text = Color3.fromRGB(190, 190, 190), dim = Color3.fromRGB(105, 105, 105), accent = Color3.fromRGB(154, 197, 39),
-    warn = Color3.fromRGB(206, 164, 62), bad = Color3.fromRGB(214, 86, 86),
+    black = Color3.fromRGB(0, 0, 0),
+    bg = Color3.fromRGB(14, 14, 16),
+    surface = Color3.fromRGB(20, 20, 23),
+    surfaceAlt = Color3.fromRGB(26, 26, 30),
+    border = Color3.fromRGB(38, 38, 42),
+    borderLight = Color3.fromRGB(52, 52, 58),
+    rowHover = Color3.fromRGB(32, 32, 36),
+    rowSel = Color3.fromRGB(40, 42, 46),
+    pillActive = Color3.fromRGB(48, 56, 30),
+    btn = Color3.fromRGB(30, 30, 34),
+    btnHover = Color3.fromRGB(40, 40, 46),
+    bright = Color3.fromRGB(245, 245, 248),
+    text = Color3.fromRGB(200, 200, 208),
+    dim = Color3.fromRGB(110, 110, 118),
+    accent = Color3.fromRGB(180, 225, 60),
+    accentDim = Color3.fromRGB(120, 150, 40),
+    warn = Color3.fromRGB(230, 180, 70),
+    bad = Color3.fromRGB(220, 90, 90),
 }
-local WIN_W, WIN_H, ROWS, ROW_H, BOX_Y = 600, 414, CFG.rows, 18, 56
-local LIST_Y = BOX_Y + 22
-local BOX_H = 22 + ROWS * ROW_H + 4
-local LEFT_X, LEFT_W, RIGHT_X, RIGHT_W, CHAR_W = 10, 190, 208, 382, 7
+
+local WIN_W, WIN_H = 620, 440
+local ROWS = CFG.rows
+local ROW_H = 20
+local BOX_Y = 78
+local LIST_Y = BOX_Y + 26
+local BOX_H = 26 + ROWS * ROW_H + 6
+local LEFT_X, LEFT_W = 12, 210
+local RIGHT_X, RIGHT_W = 232, 376
+local CHAR_W = 7
 
 local function safeget(t, k) local ok, v = pcall(function() return t[k] end) return ok and v or nil end
 
@@ -408,14 +413,17 @@ local function mkSquare(rx, ry, w, h, color, z)
     local it = { d = d, rx = rx, ry = ry, w = w, h = h, show = true, vis = false, color = color, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
-local function mkText(rx, ry, text, color)
+
+local function mkText(rx, ry, text, color, size)
     local d = Drawing.new("Text")
-    d.Text = text d.Size = 13
+    d.Text = text
+    d.Size = size or 13
     if Drawing.Fonts and Drawing.Fonts.UI then d.Font = Drawing.Fonts.UI end
     d.Color = color d.Outline = false d.Center = false d.Transparency = 1 d.ZIndex = 56 d.Visible = false
     local it = { d = d, rx = rx, ry = ry, show = true, vis = false, color = color, text = text, placed = false }
     UI.items[#UI.items + 1] = it return it
 end
+
 local function setText(it, s) if it.text ~= s then it.text = s pcall(function() it.d.Text = s end) end end
 local function setColor(it, c) if it.color ~= c then it.color = c pcall(function() it.d.Color = c end) end end
 local function setShow(it, b) it.show = b end
@@ -423,63 +431,85 @@ local function setRight(it, right, s) setText(it, s) local rx = right - #s * CHA
 local function fit(s, px) local n = math.floor(px / CHAR_W) if #s <= n then return s end return string.sub(s, 1, math.max(1, n - 2)) .. ".." end
 
 local function textButton(rx, ry, label, fn)
-    local b = { rx = rx - 5, ry = ry - 4, w = #label * CHAR_W + 10, h = 21, fn = fn, on = true, label = label }
-    b.tx = mkText(rx, ry, label, COL.dim) UI.buttons[#UI.buttons + 1] = b return b
-end
-local function boxButton(rx, ry, label, fn)
-    local w = #label * CHAR_W + 20
-    local b = { rx = rx, ry = ry, w = w, h = 20, fn = fn, on = true, boxed = true }
-    b.edge = mkSquare(rx, ry, w, 20, COL.edge, 52) b.sq = mkSquare(rx + 1, ry + 1, w - 2, 18, COL.btn, 53) b.tx = mkText(rx + 10, ry + 3, label, COL.text)
+    local b = { rx = rx - 6, ry = ry - 5, w = #label * CHAR_W + 12, h = 24, fn = fn, on = true, label = label }
+    b.tx = mkText(rx, ry, label, COL.dim, 13)
     UI.buttons[#UI.buttons + 1] = b return b
 end
+
+local function pillButton(rx, ry, label, fn)
+    local w = #label * CHAR_W + 22
+    local b = { rx = rx, ry = ry, w = w, h = 26, fn = fn, on = true, pill = true, label = label }
+    b.bg = mkSquare(rx, ry, w, 26, COL.surface, 52)
+    b.tx = mkText(rx + 11, ry + 6, label, COL.text, 13)
+    UI.buttons[#UI.buttons + 1] = b return b
+end
+
 local function makeRow(x, w, i, fn)
     local y = LIST_Y + (i - 1) * ROW_H
-    local b = { rx = x + 1, ry = y, w = w - 2, h = ROW_H, fn = fn, on = false, right = x + w - 10, textW = w - 20 }
-    b.sq = mkSquare(x + 1, y, w - 2, ROW_H, COL.rowHover, 53) b.bar = mkSquare(x + 1, y, 2, ROW_H, COL.accent, 54)
-    b.tx = mkText(x + 10, y + 2, "", COL.text) b.mark = mkText(x + w - 40, y + 2, "", COL.dim)
+    local b = { rx = x + 2, ry = y, w = w - 4, h = ROW_H - 1, fn = fn, on = false, right = x + w - 12, textW = w - 26 }
+    b.sq = mkSquare(x + 2, y, w - 4, ROW_H - 1, COL.rowHover, 53)
+    b.bar = mkSquare(x + 2, y, 3, ROW_H - 1, COL.accent, 54)
+    b.tx = mkText(x + 12, y + 3, "", COL.text, 13)
+    b.mark = mkText(x + w - 40, y + 3, "", COL.dim, 13)
     UI.buttons[#UI.buttons + 1] = b return b
 end
+
 local function makeBox(x, w)
-    mkSquare(x, BOX_Y, w, BOX_H, COL.edge, 51) mkSquare(x + 1, BOX_Y + 1, w - 2, BOX_H - 2, COL.box, 52) mkSquare(x + 1, BOX_Y + 19, w - 2, 1, COL.edge, 53)
+    mkSquare(x - 1, BOX_Y - 1, w + 2, BOX_H + 2, COL.border, 51)
+    mkSquare(x, BOX_Y, w, BOX_H, COL.surface, 52)
+    mkSquare(x, BOX_Y, w, 26, COL.surfaceAlt, 53)
 end
 
 local function buildUI()
     UI.cat, UI.wsel, UI.wpage, UI.spage, UI.wlist, UI.slist, UI.moved, UI.hover, UI.boxed = "All", nil, 1, 1, {}, {}, true, nil, {}
-    mkSquare(0, 0, WIN_W, WIN_H, COL.black, 48) mkSquare(1, 1, WIN_W - 2, WIN_H - 2, COL.edge, 49) mkSquare(2, 2, WIN_W - 4, WIN_H - 4, COL.bg, 50) mkSquare(2, 2, WIN_W - 4, 2, COL.accent, 51)
-    mkText(12, 12, "rivals", COL.bright) mkText(12 + 7 * CHAR_W, 12, "skinchanger", COL.accent)
 
-    UI.modes = {}
-    local mx = WIN_W - 12
-    local label = "skins"
-    mx -= #label * CHAR_W
-    local b = textButton(mx, 12, label, function() UI.cat = "All" S.uiDirty = true end)
-    b.cat, b.line = "All", mkSquare(mx, 27, #label * CHAR_W, 1, COL.accent, 52)
-    UI.modes[#UI.modes + 1] = b
+    -- Window
+    mkSquare(0, 0, WIN_W, WIN_H, COL.black, 48)
+    mkSquare(1, 1, WIN_W - 2, WIN_H - 2, COL.border, 49)
+    mkSquare(2, 2, WIN_W - 4, WIN_H - 4, COL.bg, 50)
+    mkSquare(2, 2, WIN_W - 4, 3, COL.accent, 51)
 
+    -- Title
+    mkText(16, 14, "rivals", COL.bright, 16)
+    mkText(16 + 6 * 8, 16, "skin", COL.accent, 14)
+
+    -- Weapon count badge
+    UI.count = mkText(16 + 6 * 8 + 4 * 7 + 8, 17, "", COL.dim, 12)
+
+    -- Toggle hint
+    mkText(WIN_W - 120, 17, "[LAlt]", COL.dim, 11)
+
+    -- Filter pills
     UI.filters = {}
-    local fx = 12
-    for i = 2, 8 do
+    local fx = 16
+    for i = 1, 8 do
         local name = CATEGORIES[i]
-        local lbl = string.lower(name)
-        local bb = textButton(fx, 36, lbl, function() UI.cat = name UI.wpage = 1 S.uiDirty = true end)
-        bb.name = name UI.filters[#UI.filters + 1] = bb
-        fx += #lbl * CHAR_W + 14
+        local label = string.lower(name)
+        local bb = pillButton(fx, 42, label, function()
+            UI.cat = name UI.wpage = 1 UI.moved = true S.uiDirty = true
+        end)
+        bb.name = name UI.filters[i] = bb
+        fx += #label * CHAR_W + 22 + 6
     end
-    UI.hint = mkText(12, 36, "", COL.dim)
-    makeBox(LEFT_X, LEFT_W) makeBox(RIGHT_X, RIGHT_W)
-    UI.leftHead = mkText(LEFT_X + 10, BOX_Y + 4, "weapon", COL.dim) UI.rightHead = mkText(RIGHT_X + 10, BOX_Y + 4, "", COL.dim)
+
+    makeBox(LEFT_X, LEFT_W)
+    makeBox(RIGHT_X, RIGHT_W)
+    UI.leftHead = mkText(LEFT_X + 12, BOX_Y + 8, "weapon", COL.dim, 12)
+    UI.rightHead = mkText(RIGHT_X + 12, BOX_Y + 8, "", COL.dim, 12)
 
     local function pager(x, w, key)
-        local right = x + w - 10
+        local right = x + w - 12
         local p = {}
-        p.next = textButton(right - CHAR_W, BOX_Y + 4, ">", function()
-            local list = key == "w" and UI.wlist or UI.slist local page = key == "w" and UI.wpage or UI.spage
+        p.next = textButton(right - CHAR_W, BOX_Y + 8, ">", function()
+            local list = key == "w" and UI.wlist or UI.slist
+            local page = key == "w" and UI.wpage or UI.spage
             if page * ROWS >= #list then return end
             if key == "w" then UI.wpage += 1 else UI.spage += 1 end
             S.uiDirty = true
         end)
-        p.text = mkText(right - 7 * CHAR_W, BOX_Y + 4, "1/1", COL.dim) p.textRight = right - 2 * CHAR_W - 4
-        p.prev = textButton(right - 9 * CHAR_W - 4, BOX_Y + 4, "<", function()
+        p.text = mkText(right - 8 * CHAR_W, BOX_Y + 8, "1/1", COL.dim, 12)
+        p.textRight = right - 2 * CHAR_W - 6
+        p.prev = textButton(right - 10 * CHAR_W - 6, BOX_Y + 8, "<", function()
             local page = key == "w" and UI.wpage or UI.spage
             if page <= 1 then return end
             if key == "w" then UI.wpage -= 1 else UI.spage -= 1 end
@@ -493,7 +523,10 @@ local function buildUI()
     for i = 1, ROWS do
         UI.wrows[i] = makeRow(LEFT_X, LEFT_W, i, function()
             local w = UI.wlist[(UI.wpage - 1) * ROWS + i]
-            if w then UI.wsel = w UI.spage = 1 S.uiDirty = true end
+            if w then
+                UI.wsel = w UI.spage = 1 S.uiDirty = true
+                if not S.skinsByWeapon[w] then scanFolder(w) end
+            end
         end)
         UI.srows[i] = makeRow(RIGHT_X, RIGHT_W, i, function()
             local s = UI.slist[(UI.spage - 1) * ROWS + i]
@@ -501,31 +534,45 @@ local function buildUI()
         end)
     end
 
-    local by = BOX_Y + BOX_H + 10
-    UI.enable = { rx = 10, ry = by, w = 11 + 8 + 7 * CHAR_W, h = 20, on = true, fn = function()
+    -- Bottom bar
+    local by = BOX_Y + BOX_H + 14
+    UI.enable = { rx = 16, ry = by, w = 90, h = 24, on = true, fn = function()
         S.enabled = not S.enabled
         if not S.enabled then restoreAll() S.applied = {} end
-        S.uiDirty = true S.needsWork = 10
+        S.uiDirty = true S.needsWork = 4
     end }
-    mkSquare(10, by + 4, 11, 11, COL.edge, 52) mkSquare(11, by + 5, 9, 9, COL.box, 53)
-    UI.enable.fill = mkSquare(12, by + 6, 7, 7, COL.accent, 54) UI.enable.tx = mkText(10 + 11 + 8, by + 3, "enabled", COL.text)
+    UI.enable.bg = mkSquare(16, by, 90, 24, COL.surface, 52)
+    UI.enable.dot = mkSquare(24, by + 9, 7, 7, COL.accent, 54)
+    UI.enable.tx = mkText(38, by + 6, "enabled", COL.text, 12)
     UI.buttons[#UI.buttons + 1] = UI.enable
 
-    local labels = { { "clear all", clearAll }, { "restore", function() if UI.wsel then pick(UI.wsel, "(default)") end end } }
-    local bx = WIN_W - 10
-    for i = 1, #labels do local w = #labels[i][1] * CHAR_W + 20 bx -= w UI.boxed[#UI.boxed + 1] = boxButton(bx, by, labels[i][1], labels[i][2]) bx -= 6 end
-    mkSquare(10, by + 30, WIN_W - 20, 1, COL.edge, 51) UI.dot = mkSquare(12, by + 43, 5, 5, COL.accent, 52)
-    UI.status1 = mkText(24, by + 38, "", COL.text) UI.status2 = mkText(24, by + 53, "", COL.text)
+    local labels = { { "clear", clearAll }, { "restore", function() if UI.wsel then pick(UI.wsel, "(default)") end end } }
+    local bx = WIN_W - 16
+    for i = #labels, 1, -1 do
+        local w = #labels[i][1] * CHAR_W + 22
+        bx -= w
+        UI.boxed[i] = pillButton(bx, by, labels[i][1], labels[i][2])
+        bx -= 6
+    end
+
+    mkSquare(16, by + 34, WIN_W - 32, 1, COL.border, 51)
+    UI.dot = mkSquare(20, by + 46, 6, 6, COL.accent, 52)
+    UI.status = mkText(32, by + 42, "", COL.text, 12)
 
     local cam = workspace.CurrentCamera
     local vs = cam and safeget(cam, "ViewportSize")
-    if vs and vs.X and vs.X > WIN_W and vs.Y > WIN_H then UI.x, UI.y = math.floor((vs.X - WIN_W) / 2), math.floor((vs.Y - WIN_H) / 2) end
+    if vs and vs.X and vs.X > WIN_W and vs.Y > WIN_H then
+        UI.x, UI.y = math.floor((vs.X - WIN_W) / 2), math.floor((vs.Y - WIN_H) / 2)
+    end
 end
 
 local function styleRow(row, shown, hover, chosen, textColor)
     row.on = shown
     setShow(row.tx, shown) setShow(row.mark, shown) setShow(row.bar, shown and chosen) setShow(row.sq, shown and (hover or chosen))
-    if shown then setColor(row.sq, chosen and COL.rowSel or COL.rowHover) setColor(row.tx, textColor) end
+    if shown then
+        setColor(row.sq, chosen and COL.rowSel or COL.rowHover)
+        setColor(row.tx, textColor)
+    end
 end
 
 local function stylePager(p, page, pages)
@@ -541,6 +588,18 @@ end
 
 local function refreshUI()
     S.uiDirty = false
+
+    -- Filter pills
+    for i = 1, #UI.filters do
+        local b = UI.filters[i]
+        local active = b.name == UI.cat
+        setColor(b.bg, active and COL.pillActive or (UI.hover == b and COL.btnHover or COL.surface))
+        setColor(b.tx, active and COL.bright or (UI.hover == b and COL.text or COL.dim))
+    end
+
+    setText(UI.count, #S.weapons .. "w  " .. #S.weapons .. "s")
+
+    -- Weapons
     local wl = {}
     for i = 1, #S.weapons do
         local w = S.weapons[i]
@@ -550,12 +609,6 @@ local function refreshUI()
     UI.wlist = wl
     local wpages = math.max(1, math.ceil(#wl / ROWS))
     UI.wpage = math.clamp(UI.wpage, 1, wpages)
-
-    for i = 1, #UI.filters do
-        local b = UI.filters[i]
-        setColor(b.tx, b.name == UI.cat and COL.accent or (UI.hover == b and COL.text or COL.dim))
-    end
-    setText(UI.leftHead, "weapon")
 
     for i = 1, ROWS do
         local idx = (UI.wpage - 1) * ROWS + i
@@ -567,28 +620,28 @@ local function refreshUI()
         if w then
             local d = S.desired[w]
             local mark = d and "on" or ""
-            if d then setColor(row.mark, COL.accent) end
+            if d then setColor(row.mark, COL.accent) else setColor(row.mark, COL.dim) end
             setRight(row.mark, row.right, mark)
             setText(row.tx, fit(w, row.textW - (#mark > 0 and (#mark + 1) * CHAR_W or 0)))
         end
     end
     stylePager(UI.wpager, UI.wpage, wpages)
 
+    -- Skins
     local sel = UI.wsel
     local sl = {}
     if sel then
         sl[1] = "(default)"
-        local list = S.skinsByWeapon[sel]
-        if list then
-            for i = 1, #list do if list[i] ~= sel then sl[#sl + 1] = list[i] end end
-        end
+        local list = S.skinsByWeapon[sel] or {}
+        for i = 1, #list do if list[i] ~= sel then sl[#sl + 1] = list[i] end end
     end
     UI.slist = sl
     local spages = math.max(1, math.ceil(#sl / ROWS))
     UI.spage = math.clamp(UI.spage, 1, spages)
 
     if sel then
-        setText(UI.rightHead, fit("skin  /  pick for " .. string.lower(sel), RIGHT_W - 20 - (spages > 1 and 11 * CHAR_W or 0)))
+        local d = S.desired[sel]
+        setText(UI.rightHead, fit("skin for " .. string.lower(sel) .. (d and (" (" .. d .. ")") or ""), RIGHT_W - 20))
     else
         setText(UI.rightHead, "skin")
     end
@@ -610,22 +663,17 @@ local function refreshUI()
     end
     stylePager(UI.spager, UI.spage, spages)
 
-    setShow(UI.enable.fill, S.enabled)
+    -- Bottom
+    setShow(UI.enable.dot, S.enabled)
+    setColor(UI.enable.bg, UI.hover == UI.enable and COL.btnHover or COL.surface)
     setColor(UI.enable.tx, UI.hover == UI.enable and COL.bright or COL.text)
     for i = 1, #UI.boxed do
         local b = UI.boxed[i]
-        setColor(b.sq, UI.hover == b and COL.btnHover or COL.btn) setColor(b.tx, UI.hover == b and COL.bright or COL.text)
+        setColor(b.bg, UI.hover == b and COL.btnHover or COL.surface)
+        setColor(b.tx, UI.hover == b and COL.bright or COL.text)
     end
 
-    local st = S.status or ""
-    local max = math.floor((WIN_W - 36) / CHAR_W)
-    local a, b2 = st, ""
-    if #st > max then
-        local cut = max
-        for i = max, math.floor(max / 2), -1 do if string.sub(st, i, i) == " " then cut = i break end end
-        a, b2 = string.sub(st, 1, cut), fit(string.sub(st, cut + 1), WIN_W - 36)
-    end
-    setText(UI.status1, a) setText(UI.status2, b2)
+    setText(UI.status, fit(S.status or "", WIN_W - 48))
     setColor(UI.dot, S.statusOk and COL.accent or COL.bad)
 end
 
@@ -655,7 +703,7 @@ local function uiLoop()
     end
 
     while S.running and not S.dead do
-        local ok = pcall(function()
+        pcall(function()
             if not mouse then
                 local lp = Players.LocalPlayer
                 mouse = lp and lp:GetMouse()
@@ -672,7 +720,7 @@ local function uiLoop()
             if UI.open and active then
                 if not dragging and mdown and not prevDown and inside then
                     local rx, ry = mx - UI.x, my - UI.y
-                    if ry < 40 then dragging, dox, doy = true, rx, ry end
+                    if ry < 36 then dragging, dox, doy = true, rx, ry end
                 end
                 if dragging and mdown then
                     local nx, ny = mx - dox, my - doy
@@ -715,9 +763,8 @@ pcall(loadPicks)
 task.spawn(function() buildUI() S.uiDirty = true end)
 task.spawn(function()
     while S.running and not S.dead do
-        local ok, err = pcall(tick)
-        if not ok then log("tick: %s", tostring(err)) end
-        task.wait(0.5)
+        pcall(tick)
+        task.wait(S.needsWork > 0 and 0.3 or 2.0)
     end
 end)
 task.spawn(uiLoop)
