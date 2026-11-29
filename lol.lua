@@ -1,6 +1,7 @@
 --[[
     Bridger: WESTERN - Steel Ball Trajectory Predictor
-    UI: Custom Drawn Layered UI (Clean, Dark, iOS-style Toggles)
+    UI: Real Roblox Instances (Rounded, Animated, Premium Look)
+    Platform: Matcha (uses gethui for CoreGui injection)
 ]]
 
 local RunService = game:GetService("RunService")
@@ -9,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 local Players = game:GetService("Players")
 local Camera = Workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
+local TweenService = game:GetService("TweenService")
 
 -- ==========================================
 -- CONFIG
@@ -23,21 +25,19 @@ local Config = {
     MagnusCoeff = 0.0035,
     AutoFetchBall = false,
     
-    -- UI Theme
-    ColorBg = Color3.fromRGB(18, 18, 20),
-    ColorHeader = Color3.fromRGB(25, 25, 28),
-    ColorOutline = Color3.fromRGB(45, 45, 50),
-    ColorAccent = Color3.fromRGB(0, 200, 255), -- Cyan
-    ColorAccentLeft = Color3.fromRGB(50, 255, 100), -- Green
-    ColorText = Color3.fromRGB(240, 240, 240),
-    ColorTextDim = Color3.fromRGB(150, 150, 155),
-    ColorToggleOff = Color3.fromRGB(60, 60, 65)
+    -- Theme
+    Accent = Color3.fromRGB(0, 200, 255),
+    AccentLeft = Color3.fromRGB(50, 255, 100),
+    BgDark = Color3.fromRGB(15, 15, 18),
+    BgLight = Color3.fromRGB(24, 24, 28),
+    Text = Color3.fromRGB(255, 255, 255),
+    TextDim = Color3.fromRGB(160, 160, 170)
 }
 
 -- ==========================================
--- DRAWING API SETUP
+-- DRAWING TRAJECTORY POOL
 -- ==========================================
-if not pcall(function() return Drawing.new("Square") end) then return warn("No Drawing API") end
+if not pcall(function() return Drawing.new("Line") end) then return warn("No Drawing API") end
 
 local TrajectoryLines = {}
 for i = 1, Config.SimulationSteps do
@@ -45,189 +45,296 @@ for i = 1, Config.SimulationSteps do
     line.Visible = false
     line.Thickness = 2
     line.Transparency = 0.8
-    line.Color = Config.ColorAccent
+    line.Color = Config.Accent
     table.insert(TrajectoryLines, line)
 end
 
-local UI = {
-    Pos = Vector2.new(150, 150),
-    Size = Vector2.new(250, 320),
-    Dragging = false,
-    DragStart = Vector2.new(0, 0),
-    SliderDragging = false,
-    Objects = {}
-}
-
-local function New(class, props)
-    local obj = Drawing.new(class)
-    for k, v in pairs(props) do obj[k] = v end
-    table.insert(UI.Objects, obj)
-    return obj
+-- ==========================================
+-- GUI INSTANCE BUILDER
+-- ==========================================
+local function GetParent()
+    local ok, hui = pcall(gethui)
+    if ok and hui then return hui end
+    local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok2 and cg then return cg end
+    return LocalPlayer:WaitForChild("PlayerGui")
 end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "SteelBallUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = GetParent()
+
+-- Main Window
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "Main"
+MainFrame.Size = UDim2.new(0, 280, 0, 380)
+MainFrame.Position = UDim2.new(0.5, -140, 0.5, -190)
+MainFrame.BackgroundColor3 = Config.BgDark
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 8)
+UICorner.Parent = MainFrame
+
+local UIStroke = Instance.new("UIStroke")
+UIStroke.Color = Color3.fromRGB(50, 50, 60)
+UIStroke.Thickness = 1
+UIStroke.Parent = MainFrame
+
+-- Header
+local Header = Instance.new("Frame")
+Header.Name = "Header"
+Header.Size = UDim2.new(1, 0, 0, 40)
+Header.BackgroundColor3 = Config.BgLight
+Header.BorderSizePixel = 0
+Header.Parent = MainFrame
+
+local HeaderCorner = Instance.new("UICorner")
+HeaderCorner.CornerRadius = UDim.new(0, 8)
+HeaderCorner.Parent = Header
+
+-- Fix bottom corners of header to be flat
+local HeaderFix = Instance.new("Frame")
+HeaderFix.Size = UDim2.new(1, 0, 0, 10)
+HeaderFix.Position = UDim2.new(0, 0, 1, -10)
+HeaderFix.BackgroundColor3 = Config.BgLight
+HeaderFix.BorderSizePixel = 0
+HeaderFix.Parent = Header
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -20, 1, 0)
+Title.Position = UDim2.new(0, 15, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "STEEL BALL PREDICTOR"
+Title.TextColor3 = Config.Text
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 13
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+-- Close Button
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 20, 0, 20)
+CloseBtn.Position = UDim2.new(1, -30, 0, 10)
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 14
+CloseBtn.Parent = Header
+CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+
+-- Container for content
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -20, 1, -50)
+Content.Position = UDim2.new(0, 10, 0, 50)
+Content.BackgroundTransparency = 1
+Content.Parent = MainFrame
+
+local Layout = Instance.new("UIListLayout")
+Layout.Padding = UDim.new(0, 10)
+Layout.SortOrder = Enum.SortOrder.LayoutOrder
+Layout.Parent = Content
+
+-- Helper: Toggle Builder
+local function CreateToggle(name, defaultOn)
+    local Holder = Instance.new("Frame")
+    Holder.Size = UDim2.new(1, 0, 0, 30)
+    Holder.BackgroundTransparency = 1
+    Holder.LayoutOrder = #Content:GetChildren()
+    
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(0.7, 0, 1, 0)
+    Label.BackgroundTransparency = 1
+    Label.Text = name
+    Label.TextColor3 = Config.Text
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 13
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Holder
+    
+    local Btn = Instance.new("TextButton")
+    Btn.Size = UDim2.new(0, 36, 0, 18)
+    Btn.Position = UDim2.new(1, -36, 0.5, -9)
+    Btn.BackgroundColor3 = defaultOn and Config.Accent or Color3.fromRGB(60, 60, 70)
+    Btn.Text = ""
+    Btn.AutoButtonColor = false
+    Btn.Parent = Holder
+    
+    local BtnCorner = Instance.new("UICorner")
+    BtnCorner.CornerRadius = UDim.new(1, 0)
+    BtnCorner.Parent = Btn
+    
+    local Knob = Instance.new("Frame")
+    Knob.Size = UDim2.new(0, 14, 0, 14)
+    Knob.Position = defaultOn and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
+    Knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Knob.Parent = Btn
+    
+    local KnobCorner = Instance.new("UICorner")
+    KnobCorner.CornerRadius = UDim.new(1, 0)
+    KnobCorner.Parent = Knob
+    
+    Holder.Parent = Content
+    
+    return Btn, Knob, Label
+end
+
+-- Helper: Slider Builder
+local function CreateSlider(name, min, max, default, layoutOrder)
+    local Holder = Instance.new("Frame")
+    Holder.Size = UDim2.new(1, 0, 0, 40)
+    Holder.BackgroundTransparency = 1
+    Holder.LayoutOrder = layoutOrder
+    
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, 0, 0, 20)
+    Label.BackgroundTransparency = 1
+    Label.Text = name .. ": " .. tostring(default)
+    Label.TextColor3 = Config.TextDim
+    Label.Font = Enum.Font.GothamMedium
+    Label.TextSize = 12
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = Holder
+    
+    local Track = Instance.new("Frame")
+    Track.Size = UDim2.new(1, 0, 0, 6)
+    Track.Position = UDim2.new(0, 0, 0, 25)
+    Track.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    Track.Parent = Holder
+    
+    local TrackCorner = Instance.new("UICorner")
+    TrackCorner.CornerRadius = UDim.new(1, 0)
+    TrackCorner.Parent = Track
+    
+    local Fill = Instance.new("Frame")
+    Fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+    Fill.BackgroundColor3 = Config.Accent
+    Fill.Parent = Track
+    
+    local FillCorner = Instance.new("UICorner")
+    FillCorner.CornerRadius = UDim.new(1, 0)
+    FillCorner.Parent = Fill
+    
+    local DragBtn = Instance.new("TextButton")
+    DragBtn.Size = UDim2.new(1, 0, 1, 0)
+    DragBtn.BackgroundTransparency = 1
+    DragBtn.Text = ""
+    DragBtn.Parent = Track
+    
+    Holder.Parent = Content
+    
+    return DragBtn, Fill, Label, Track, min, max
+end
+
+-- Build Elements
+local ToggleEnabled_Btn, ToggleEnabled_Knob, _ = CreateToggle("Enabled", Config.Enabled)
+local ToggleCurve_Btn, ToggleCurve_Knob, ToggleCurve_Label = CreateToggle("Right Curve", true)
+local ToggleAuto_Btn, ToggleAuto_Knob, _ = CreateToggle("Auto-Fetch Ball", false)
+
+local Sep = Instance.new("Frame")
+Sep.Size = UDim2.new(1, 0, 0, 1)
+Sep.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+Sep.LayoutOrder = 4
+Sep.Parent = Content
+
+local DragMag, FillMag, LabelMag, TrackMag, MinMag, MaxMag = CreateSlider("Curve Strength", 0.001, 0.01, Config.MagnusCoeff, 5)
+local DragSpeed, FillSpeed, LabelSpeed, TrackSpeed, MinSpeed, MaxSpeed = CreateSlider("Ball Speed", 50, 500, Config.BallSpeed, 6)
 
 -- ==========================================
--- UI ELEMENTS
+-- UI LOGIC (Toggles)
 -- ==========================================
--- Background & Outline
-local Bg = New("Square", { Size = UI.Size, Position = UI.Pos, Color = Config.ColorBg, Filled = true, Visible = true, ZIndex = 1 })
-local Outline = New("Square", { Size = UI.Size, Position = UI.Pos, Color = Config.ColorOutline, Thickness = 1, Filled = false, Visible = true, ZIndex = 2 })
-local Header = New("Square", { Size = Vector2.new(UI.Size.X, 30), Position = UI.Pos, Color = Config.ColorHeader, Filled = true, Visible = true, ZIndex = 2 })
-local HeaderLine = New("Line", { From = UI.Pos + Vector2.new(0, 30), To = UI.Pos + Vector2.new(UI.Size.X, 30), Color = Config.ColorOutline, Thickness = 1, Visible = true, ZIndex = 3 })
-
--- Title
-local Title = New("Text", { Text = "STEEL BALL PREDICTOR", Position = UI.Pos + Vector2.new(12, 8), Size = 14, Color = Config.ColorText, Visible = true, ZIndex = 4 })
-
--- Helper to create iOS-style toggles
-local function CreateToggle(yOffset, defaultOn)
-    -- Track
-    local track = New("Square", { Size = Vector2.new(30, 16), Position = UI.Pos + Vector2.new(UI.Size.X - 42, yOffset), Color = defaultOn and Config.ColorAccent or Config.ColorToggleOff, Filled = true, Visible = true, ZIndex = 3 })
-    -- Knob
-    local knob = New("Square", { Size = Vector2.new(12, 12), Position = UI.Pos + Vector2.new(UI.Size.X - 39, yOffset + 2), Color = Color3.fromRGB(255, 255, 255), Filled = true, Visible = true, ZIndex = 4 })
-    return track, knob
+local function UpdateToggleState(btn, knob, state)
+    TweenService:Create(btn, TweenInfo.new(0.2), {BackgroundColor3 = state and Config.Accent or Color3.fromRGB(60, 60, 70)}):Play()
+    TweenService:Create(knob, TweenInfo.new(0.2), {Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)}):Play()
 end
 
-local function CreateLabel(text, yOffset)
-    return New("Text", { Text = text, Position = UI.Pos + Vector2.new(12, yOffset), Size = 13, Color = Config.ColorText, Visible = true, ZIndex = 4 })
-end
+ToggleEnabled_Btn.MouseButton1Click:Connect(function()
+    Config.Enabled = not Config.Enabled
+    UpdateToggleState(ToggleEnabled_Btn, ToggleEnabled_Knob, Config.Enabled)
+end)
 
--- Elements
-local LblEnable = CreateLabel("Enabled", 45)
-local TrackEnable, KnobEnable = CreateToggle(45, Config.Enabled)
-
-local LblCurve = CreateLabel("Right Curve", 75)
-local TrackCurve, KnobCurve = CreateToggle(75, true)
-
-local LblAuto = CreateLabel("Auto-Fetch Ball", 105)
-local TrackAuto, KnobAuto = CreateToggle(105, false)
-
--- Separator
-local SepLine = New("Line", { From = UI.Pos + Vector2.new(10, 130), To = UI.Pos + Vector2.new(UI.Size.X - 10, 130), Color = Config.ColorOutline, Thickness = 1, Visible = true, ZIndex = 3 })
-
--- Slider: Magnus
-local LblMag = New("Text", { Text = "Curve Strength", Position = UI.Pos + Vector2.new(12, 145), Size = 12, Color = Config.ColorTextDim, Visible = true, ZIndex = 4 })
-local ValMag = New("Text", { Text = "0.0035", Position = UI.Pos + Vector2.new(UI.Size.X - 50, 145), Size = 12, Color = Config.ColorAccent, Visible = true, ZIndex = 4 })
-local TrackMag = New("Square", { Size = Vector2.new(226, 4), Position = UI.Pos + Vector2.new(12, 165), Color = Config.ColorToggleOff, Filled = true, Visible = true, ZIndex = 3 })
-local FillMag = New("Square", { Size = Vector2.new(113, 4), Position = UI.Pos + Vector2.new(12, 165), Color = Config.ColorAccent, Filled = true, Visible = true, ZIndex = 4 })
-
--- Slider: Speed
-local LblSpeed = New("Text", { Text = "Ball Speed", Position = UI.Pos + Vector2.new(12, 185), Size = 12, Color = Config.ColorTextDim, Visible = true, ZIndex = 4 })
-local ValSpeed = New("Text", { Text = "150", Position = UI.Pos + Vector2.new(UI.Size.X - 30, 185), Size = 12, Color = Config.ColorAccent, Visible = true, ZIndex = 4 })
-local TrackSpeed = New("Square", { Size = Vector2.new(226, 4), Position = UI.Pos + Vector2.new(12, 205), Color = Config.ColorToggleOff, Filled = true, Visible = true, ZIndex = 3 })
-local FillSpeed = New("Square", { Size = Vector2.new(113, 4), Position = UI.Pos + Vector2.new(12, 205), Color = Config.ColorAccent, Filled = true, Visible = true, ZIndex = 4 })
-
-local function UpdateUI()
-    Bg.Position = UI.Pos
-    Outline.Position = UI.Pos
-    Header.Position = UI.Pos
-    HeaderLine.From = UI.Pos + Vector2.new(0, 30)
-    HeaderLine.To = UI.Pos + Vector2.new(UI.Size.X, 30)
-    Title.Position = UI.Pos + Vector2.new(12, 8)
+ToggleCurve_Btn.MouseButton1Click:Connect(function()
+    Config.CurveMode = Config.CurveMode == "Right" and "Left" or "Right"
+    ToggleCurve_Label.Text = Config.CurveMode .. " Curve"
+    local isLeft = Config.CurveMode == "Left"
+    local accent = isLeft and Config.AccentLeft or Config.Accent
     
-    LblEnable.Position = UI.Pos + Vector2.new(12, 45)
-    TrackEnable.Position = UI.Pos + Vector2.new(UI.Size.X - 42, 45)
-    KnobEnable.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.Enabled and 27 or 39), 47)
+    UpdateToggleState(ToggleCurve_Btn, ToggleCurve_Knob, isLeft)
+    TweenService:Create(ToggleCurve_Btn, TweenInfo.new(0.2), {BackgroundColor3 = accent}):Play()
+    TweenService:Create(FillMag, TweenInfo.new(0.2), {BackgroundColor3 = accent}):Play()
+    TweenService:Create(FillSpeed, TweenInfo.new(0.2), {BackgroundColor3 = accent}):Play()
     
-    LblCurve.Position = UI.Pos + Vector2.new(12, 75)
-    TrackCurve.Position = UI.Pos + Vector2.new(UI.Size.X - 42, 75)
-    KnobCurve.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.CurveMode == "Left" and 27 or 39), 77)
-    
-    LblAuto.Position = UI.Pos + Vector2.new(12, 105)
-    TrackAuto.Position = UI.Pos + Vector2.new(UI.Size.X - 42, 105)
-    KnobAuto.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.AutoFetchBall and 27 or 39), 107)
-    
-    SepLine.From = UI.Pos + Vector2.new(10, 130)
-    SepLine.To = UI.Pos + Vector2.new(UI.Size.X - 10, 130)
-    
-    LblMag.Position = UI.Pos + Vector2.new(12, 145)
-    ValMag.Position = UI.Pos + Vector2.new(UI.Size.X - 50, 145)
-    TrackMag.Position = UI.Pos + Vector2.new(12, 165)
-    FillMag.Position = UI.Pos + Vector2.new(12, 165)
-    
-    LblSpeed.Position = UI.Pos + Vector2.new(12, 185)
-    ValSpeed.Position = UI.Pos + Vector2.new(UI.Size.X - 30, 185)
-    TrackSpeed.Position = UI.Pos + Vector2.new(12, 205)
-    FillSpeed.Position = UI.Pos + Vector2.new(12, 205)
-end
+    for _, l in ipairs(TrajectoryLines) do l.Color = accent end
+end)
+
+ToggleAuto_Btn.MouseButton1Click:Connect(function()
+    Config.AutoFetchBall = not Config.AutoFetchBall
+    UpdateToggleState(ToggleAuto_Btn, ToggleAuto_Knob, Config.AutoFetchBall)
+end)
 
 -- ==========================================
--- INPUT HANDLING
+-- UI LOGIC (Sliders)
 -- ==========================================
-local function PointInRect(p, rPos, rSize)
-    return p.X >= rPos.X and p.X <= rPos.X + rSize.X and p.Y >= rPos.Y and p.Y <= rPos.Y + rSize.Y
-end
-
-local function UpdateSlider(mouseX, trackPos, trackSize, min, max, fillObj, valObj)
-    local relX = math.clamp(mouseX - trackPos.X, 0, trackSize.X)
-    local percent = relX / trackSize.X
+local function HandleSlider(input, track, fill, label, name, min, max, configKey)
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local relX = math.clamp(input.Position.X - track.AbsolutePosition.X, 0, track.AbsoluteSize.X)
+    local percent = relX / track.AbsoluteSize.X
     local val = min + (max - min) * percent
-    fillObj.Size = Vector2.new(relX, fillObj.Size.Y)
-    return val
+    
+    fill.Size = UDim2.new(percent, 0, 1, 0)
+    Config[configKey] = val
+    if configKey == "MagnusCoeff" then
+        label.Text = string.format("%s: %.4f", name, val)
+    else
+        label.Text = string.format("%s: %d", name, math.floor(val))
+    end
 end
 
-pcall(function()
-    UserInputService.InputBegan:Connect(function(input, gpe)
-        if gpe or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-        local mp = UserInputService:GetMouseLocation()
-        
-        -- Dragging
-        if PointInRect(mp, UI.Pos, Vector2.new(UI.Size.X, 30)) then
-            UI.Dragging = true
-            UI.DragStart = mp - UI.Pos
-            return
-        end
-        
-        -- Toggles
-        if PointInRect(mp, TrackEnable.Position, Vector2.new(30, 16)) then
-            Config.Enabled = not Config.Enabled
-            TrackEnable.Color = Config.Enabled and Config.ColorAccent or Config.ColorToggleOff
-            KnobEnable.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.Enabled and 27 or 39), 47)
-        elseif PointInRect(mp, TrackCurve.Position, Vector2.new(30, 16)) then
-            Config.CurveMode = Config.CurveMode == "Right" and "Left" or "Right"
-            LblCurve.Text = Config.CurveMode .. " Curve"
-            local c = Config.CurveMode == "Right" and Config.ColorAccent or Config.ColorAccentLeft
-            TrackCurve.Color = c
-            FillMag.Color = c
-            FillSpeed.Color = c
-            ValMag.Color = c
-            ValSpeed.Color = c
-            for _, l in ipairs(TrajectoryLines) do l.Color = c end
-            KnobCurve.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.CurveMode == "Left" and 27 or 39), 77)
-        elseif PointInRect(mp, TrackAuto.Position, Vector2.new(30, 16)) then
-            Config.AutoFetchBall = not Config.AutoFetchBall
-            TrackAuto.Color = Config.AutoFetchBall and Config.ColorAccent or Config.ColorToggleOff
-            KnobAuto.Position = UI.Pos + Vector2.new(UI.Size.X - (Config.AutoFetchBall and 27 or 39), 107)
-        end
-        
-        -- Sliders
-        if PointInRect(mp, TrackMag.Position, Vector2.new(226, 10)) then
-            UI.SliderDragging = "Magnus"
-            Config.MagnusCoeff = UpdateSlider(mp.X, TrackMag.Position, Vector2.new(226, 4), 0.001, 0.01, FillMag, ValMag)
-        elseif PointInRect(mp, TrackSpeed.Position, Vector2.new(226, 10)) then
-            UI.SliderDragging = "Speed"
-            Config.BallSpeed = UpdateSlider(mp.X, TrackSpeed.Position, Vector2.new(226, 4), 50, 500, FillSpeed, ValSpeed)
-        end
+DragMag.MouseButton1Down:Connect(function()
+    local connection
+    connection = UserInputService.InputChanged:Connect(function(input)
+        HandleSlider(input, TrackMag, FillMag, LabelMag, "Curve Strength", MinMag, MaxMag, "MagnusCoeff")
     end)
-
     UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            UI.Dragging = false
-            UI.SliderDragging = false
-        end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then connection:Disconnect() end
     end)
+end)
 
-    UserInputService.InputChanged:Connect(function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-        local mp = UserInputService:GetMouseLocation()
-        
-        if UI.Dragging then
-            UI.Pos = mp - UI.DragStart
-            UpdateUI()
-        elseif UI.SliderDragging == "Magnus" then
-            Config.MagnusCoeff = UpdateSlider(mp.X, TrackMag.Position, Vector2.new(226, 4), 0.001, 0.01, FillMag, ValMag)
-        elseif UI.SliderDragging == "Speed" then
-            Config.BallSpeed = UpdateSlider(mp.X, TrackSpeed.Position, Vector2.new(226, 4), 50, 500, FillSpeed, ValSpeed)
-        end
+DragSpeed.MouseButton1Down:Connect(function()
+    local connection
+    connection = UserInputService.InputChanged:Connect(function(input)
+        HandleSlider(input, TrackSpeed, FillSpeed, LabelSpeed, "Ball Speed", MinSpeed, MaxSpeed, "BallSpeed")
     end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then connection:Disconnect() end
+    end)
+end)
+
+-- ==========================================
+-- WINDOW DRAGGING
+-- ==========================================
+local dragging, dragStart, startPos
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
 end)
 
 -- ==========================================
@@ -276,9 +383,6 @@ local function Render(pts)
 end
 
 RunService.RenderStepped:Connect(function()
-    ValMag.Text = string.format("%.4f", Config.MagnusCoeff)
-    ValSpeed.Text = string.format("%d", Config.BallSpeed)
-    
     local origin, vel, spin
     if Config.AutoFetchBall then
         local ball = nil
