@@ -1,7 +1,6 @@
 --[[
     Bridger: WESTERN - Steel Ball Trajectory Predictor
-    Platform: Matcha LuaVM (External, no Instance.new)
-    Author: Fox (for Jack)
+    UI: Custom Drawing-based (Clean, Dark Theme, No Overlap)
 ]]
 
 local RunService = game:GetService("RunService")
@@ -11,158 +10,176 @@ local Players = game:GetService("Players")
 local Camera = Workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
--- ==========================================
--- CONFIG
--- ==========================================
 local Config = {
     Enabled = true,
     CurveMode = "Right",
-    SimulationSteps = 80,
+    SimulationSteps = 100,
     TimeStep = 1 / 60,
     Gravity = Vector3.new(0, -196.2, 0),
     BallSpeed = 150,
-    MagnusCoeff = 0.0025,
-    MaxDistance = 1000,
+    MagnusCoeff = 0.0035,
     AutoFetchBall = false,
-    BallName = "SteelBall"
-}
-
-local Colors = {
-    RightCurve = Color3.fromRGB(0, 200, 255),
-    LeftCurve = Color3.fromRGB(50, 255, 100),
-    Background = Color3.fromRGB(15, 15, 15),
-    Outline = Color3.fromRGB(50, 50, 50),
-    Text = Color3.fromRGB(255, 255, 255),
-    TextDim = Color3.fromRGB(150, 150, 150)
+    ColorRight = Color3.fromRGB(0, 200, 255),
+    ColorLeft = Color3.fromRGB(50, 255, 100)
 }
 
 -- ==========================================
--- DRAWING CHECK
+-- DRAWING & UI SETUP
 -- ==========================================
-if not pcall(function() return Drawing.new("Square") end) then
-    return warn("[Fox] Drawing API not available.")
-end
+if not pcall(function() return Drawing.new("Square") end) then return warn("No Drawing API") end
 
--- Trajectory pool
 local TrajectoryLines = {}
 for i = 1, Config.SimulationSteps do
     local line = Drawing.new("Line")
     line.Visible = false
     line.Thickness = 2
     line.Transparency = 0.8
+    line.Color = Config.ColorRight
     table.insert(TrajectoryLines, line)
 end
 
--- ==========================================
--- UI BUILD (Drawing only, no Instance.new)
--- ==========================================
 local UI = {
-    Objects = {},
+    Pos = Vector2.new(200, 200),
+    Size = Vector2.new(240, 280),
     Dragging = false,
     DragStart = Vector2.new(0, 0),
-    WindowPos = Vector2.new(100, 100),
-    WindowSize = Vector2.new(220, 260)
+    Objects = {}
 }
 
-local function CreateUIObject(class, props)
+local function New(class, props)
     local obj = Drawing.new(class)
     for k, v in pairs(props) do obj[k] = v end
     table.insert(UI.Objects, obj)
     return obj
 end
 
-local UI_Bg = CreateUIObject("Square", {
-    Size = UI.WindowSize, Position = UI.WindowPos,
-    Color = Colors.Background, Filled = true, Visible = true, ZIndex = 1
+-- Main UI Elements
+local Bg = New("Square", {
+    Size = UI.Size, Position = UI.Pos, 
+    Color = Color3.fromRGB(20, 20, 20), Filled = true, Visible = true, ZIndex = 1
 })
-local UI_Outline = CreateUIObject("Square", {
-    Size = UI.WindowSize, Position = UI.WindowPos,
-    Color = Colors.Outline, Filled = false, Thickness = 1, Visible = true, ZIndex = 2
+local Outline = New("Square", {
+    Size = UI.Size, Position = UI.Pos, 
+    Color = Color3.fromRGB(60, 60, 60), Thickness = 1, Filled = false, Visible = true, ZIndex = 2
 })
-local UI_Title = CreateUIObject("Text", {
-    Text = "STEEL BALL PREDICTOR", Position = UI.WindowPos + Vector2.new(10, 8),
-    Size = 14, Color = Colors.Text, Visible = true, ZIndex = 3
+local HeaderLine = New("Line", {
+    From = UI.Pos + Vector2.new(0, 30), To = UI.Pos + Vector2.new(UI.Size.X, 30),
+    Color = Color3.fromRGB(60, 60, 60), Thickness = 1, Visible = true, ZIndex = 2
 })
-
-local UI_ToggleEnable = CreateUIObject("Square", {
-    Size = Vector2.new(14, 14), Position = UI.WindowPos + Vector2.new(10, 35),
-    Color = Colors.RightCurve, Filled = true, Visible = true, ZIndex = 3
+local Title = New("Text", {
+    Text = "STEEL BALL PREDICTOR", Position = UI.Pos + Vector2.new(12, 8),
+    Size = 14, Color = Color3.fromRGB(255, 255, 255), Visible = true, ZIndex = 3
 })
-local UI_TextEnable = CreateUIObject("Text", {
-    Text = "Enabled", Position = UI.WindowPos + Vector2.new(30, 33),
-    Size = 14, Color = Colors.Text, Visible = true, ZIndex = 3
-})
-
-local UI_ToggleCurve = CreateUIObject("Square", {
-    Size = Vector2.new(14, 14), Position = UI.WindowPos + Vector2.new(10, 60),
-    Color = Colors.RightCurve, Filled = true, Visible = true, ZIndex = 3
-})
-local UI_TextCurve = CreateUIObject("Text", {
-    Text = "Right Curve", Position = UI.WindowPos + Vector2.new(30, 58),
-    Size = 14, Color = Colors.Text, Visible = true, ZIndex = 3
+local StatusText = New("Text", {
+    Text = "STATUS: ACTIVE", Position = UI.Pos + Vector2.new(12, 40),
+    Size = 12, Color = Config.ColorRight, Visible = true, ZIndex = 3
 })
 
-local UI_ToggleAuto = CreateUIObject("Square", {
-    Size = Vector2.new(14, 14), Position = UI.WindowPos + Vector2.new(10, 85),
-    Color = Colors.Outline, Filled = true, Visible = true, ZIndex = 3
+-- Toggle Buttons (using Square for checkbox)
+local function CreateToggle(name, yOffset, defaultState)
+    local box = New("Square", {
+        Size = Vector2.new(14, 14), Position = UI.Pos + Vector2.new(12, yOffset),
+        Color = defaultState and Config.ColorRight or Color3.fromRGB(60, 60, 60),
+        Filled = true, Visible = true, ZIndex = 3
+    })
+    local text = New("Text", {
+        Text = name, Position = UI.Pos + Vector2.new(34, yOffset - 2),
+        Size = 14, Color = Color3.fromRGB(200, 200, 200), Visible = true, ZIndex = 3
+    })
+    return box, text
+end
+
+local BoxEnable, TxtEnable = CreateToggle("Enabled", 65, Config.Enabled)
+local BoxCurve, TxtCurve = CreateToggle("Right Curve", 90, true)
+local BoxAuto, TxtAuto = CreateToggle("Auto-Fetch", 115, false)
+
+-- Sliders (Visual representation only, clicking updates via logic)
+local TxtMag = New("Text", {
+    Text = "Magnus: 0.0035", Position = UI.Pos + Vector2.new(12, 145),
+    Size = 13, Color = Color3.fromRGB(180, 180, 180), Visible = true, ZIndex = 3
 })
-local UI_TextAuto = CreateUIObject("Text", {
-    Text = "Auto-Fetch Ball", Position = UI.WindowPos + Vector2.new(30, 83),
-    Size = 14, Color = Colors.Text, Visible = true, ZIndex = 3
+local BgMag = New("Square", {
+    Size = Vector2.new(216, 4), Position = UI.Pos + Vector2.new(12, 165),
+    Color = Color3.fromRGB(50, 50, 50), Filled = true, Visible = true, ZIndex = 2
+})
+local FillMag = New("Square", {
+    Size = Vector2.new(108, 4), Position = UI.Pos + Vector2.new(12, 165),
+    Color = Config.ColorRight, Filled = true, Visible = true, ZIndex = 3
 })
 
-local UI_TextMag = CreateUIObject("Text", {
-    Text = "Curve: 0.0025", Position = UI.WindowPos + Vector2.new(10, 115),
-    Size = 13, Color = Colors.TextDim, Visible = true, ZIndex = 3
+local TxtSpeed = New("Text", {
+    Text = "Speed: 150", Position = UI.Pos + Vector2.new(12, 185),
+    Size = 13, Color = Color3.fromRGB(180, 180, 180), Visible = true, ZIndex = 3
 })
-local UI_TextSpeed = CreateUIObject("Text", {
-    Text = "Speed: 150", Position = UI.WindowPos + Vector2.new(10, 155),
-    Size = 13, Color = Colors.TextDim, Visible = true, ZIndex = 3
+local BgSpeed = New("Square", {
+    Size = Vector2.new(216, 4), Position = UI.Pos + Vector2.new(12, 205),
+    Color = Color3.fromRGB(50, 50, 50), Filled = true, Visible = true, ZIndex = 2
+})
+local FillSpeed = New("Square", {
+    Size = Vector2.new(108, 4), Position = UI.Pos + Vector2.new(12, 205),
+    Color = Config.ColorRight, Filled = true, Visible = true, ZIndex = 3
 })
 
-local function UpdateUIPositions()
-    UI_Bg.Position = UI.WindowPos
-    UI_Outline.Position = UI.WindowPos
-    UI_Title.Position = UI.WindowPos + Vector2.new(10, 8)
-    UI_ToggleEnable.Position = UI.WindowPos + Vector2.new(10, 35)
-    UI_TextEnable.Position = UI.WindowPos + Vector2.new(30, 33)
-    UI_ToggleCurve.Position = UI.WindowPos + Vector2.new(10, 60)
-    UI_TextCurve.Position = UI.WindowPos + Vector2.new(30, 58)
-    UI_ToggleAuto.Position = UI.WindowPos + Vector2.new(10, 85)
-    UI_TextAuto.Position = UI.WindowPos + Vector2.new(30, 83)
-    UI_TextMag.Position = UI.WindowPos + Vector2.new(10, 115)
-    UI_TextSpeed.Position = UI.WindowPos + Vector2.new(10, 155)
+-- Helper function to update all element positions
+local function UpdateUI()
+    Bg.Position = UI.Pos
+    Outline.Position = UI.Pos
+    HeaderLine.From = UI.Pos + Vector2.new(0, 30)
+    HeaderLine.To = UI.Pos + Vector2.new(UI.Size.X, 30)
+    Title.Position = UI.Pos + Vector2.new(12, 8)
+    StatusText.Position = UI.Pos + Vector2.new(12, 40)
+    
+    BoxEnable.Position = UI.Pos + Vector2.new(12, 65)
+    TxtEnable.Position = UI.Pos + Vector2.new(34, 63)
+    BoxCurve.Position = UI.Pos + Vector2.new(12, 90)
+    TxtCurve.Position = UI.Pos + Vector2.new(34, 88)
+    BoxAuto.Position = UI.Pos + Vector2.new(12, 115)
+    TxtAuto.Position = UI.Pos + Vector2.new(34, 113)
+    
+    TxtMag.Position = UI.Pos + Vector2.new(12, 145)
+    BgMag.Position = UI.Pos + Vector2.new(12, 165)
+    FillMag.Position = UI.Pos + Vector2.new(12, 165)
+    
+    TxtSpeed.Position = UI.Pos + Vector2.new(12, 185)
+    BgSpeed.Position = UI.Pos + Vector2.new(12, 205)
+    FillSpeed.Position = UI.Pos + Vector2.new(12, 205)
 end
 
 -- ==========================================
--- INPUT (pcall wrapped for Matcha)
+-- INPUT LOGIC
 -- ==========================================
-local function IsInside(pos, objPos, objSize)
-    return pos.X >= objPos.X and pos.X <= objPos.X + objSize.X and
-           pos.Y >= objPos.Y and pos.Y <= objPos.Y + objSize.Y
+local function PointInRect(p, rectPos, rectSize)
+    return p.X >= rectPos.X and p.X <= rectPos.X + rectSize.X and
+           p.Y >= rectPos.Y and p.Y <= rectPos.Y + rectSize.Y
 end
 
-local inputOk = pcall(function()
+pcall(function()
     UserInputService.InputBegan:Connect(function(input, gpe)
-        if gpe then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        if gpe or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
         local mp = UserInputService:GetMouseLocation()
-
-        if IsInside(mp, UI.WindowPos, Vector2.new(UI.WindowSize.X, 25)) then
+        
+        if PointInRect(mp, UI.Pos, Vector2.new(UI.Size.X, 30)) then
             UI.Dragging = true
-            UI.DragStart = mp - UI.WindowPos
-        elseif IsInside(mp, UI_ToggleEnable.Position, Vector2.new(100, 15)) then
+            UI.DragStart = mp - UI.Pos
+            return
+        end
+        
+        if PointInRect(mp, BoxEnable.Position, Vector2.new(20, 20)) then
             Config.Enabled = not Config.Enabled
-            UI_ToggleEnable.Color = Config.Enabled and Colors.RightCurve or Colors.Outline
-        elseif IsInside(mp, UI_ToggleCurve.Position, Vector2.new(100, 15)) then
-            Config.CurveMode = (Config.CurveMode == "Right") and "Left" or "Right"
-            UI_TextCurve.Text = Config.CurveMode .. " Curve"
-            local nc = (Config.CurveMode == "Left") and Colors.LeftCurve or Colors.RightCurve
-            UI_ToggleCurve.Color = nc
-            for _, l in ipairs(TrajectoryLines) do l.Color = nc end
-        elseif IsInside(mp, UI_ToggleAuto.Position, Vector2.new(120, 15)) then
+            BoxEnable.Color = Config.Enabled and Config.ColorRight or Color3.fromRGB(60, 60, 60)
+            StatusText.Text = Config.Enabled and "STATUS: ACTIVE" or "STATUS: DISABLED"
+            StatusText.Color = Config.Enabled and Config.ColorRight or Color3.fromRGB(255, 50, 50)
+        elseif PointInRect(mp, BoxCurve.Position, Vector2.new(20, 20)) then
+            Config.CurveMode = Config.CurveMode == "Right" and "Left" or "Right"
+            TxtCurve.Text = Config.CurveMode .. " Curve"
+            local c = Config.CurveMode == "Right" and Config.ColorRight or Config.ColorLeft
+            BoxCurve.Color = c
+            FillMag.Color = c
+            FillSpeed.Color = c
+            for _, l in ipairs(TrajectoryLines) do l.Color = c end
+        elseif PointInRect(mp, BoxAuto.Position, Vector2.new(20, 20)) then
             Config.AutoFetchBall = not Config.AutoFetchBall
-            UI_ToggleAuto.Color = Config.AutoFetchBall and Colors.LeftCurve or Colors.Outline
+            BoxAuto.Color = Config.AutoFetchBall and Config.ColorLeft or Color3.fromRGB(60, 60, 60)
         end
     end)
 
@@ -174,18 +191,14 @@ local inputOk = pcall(function()
 
     UserInputService.InputChanged:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseMovement and UI.Dragging then
-            UI.WindowPos = UserInputService:GetMouseLocation() - UI.DragStart
-            UpdateUIPositions()
+            UI.Pos = UserInputService:GetMouseLocation() - UI.DragStart
+            UpdateUI()
         end
     end)
 end)
 
-if not inputOk then
-    warn("[Fox] Input events unavailable in this Matcha build. UI will be static.")
-end
-
 -- ==========================================
--- PHYSICS
+-- PHYSICS & RENDERING
 -- ==========================================
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -203,20 +216,19 @@ local function Simulate(origin, vel, spin)
         if hit then table.insert(pts, hit.Position) break end
         table.insert(pts, nxt)
         pos = nxt
-        if (origin - pos).Magnitude > Config.MaxDistance then break end
     end
     return pts
 end
 
 local function Render(pts)
-    if #pts < 2 then
+    if not Config.Enabled or #pts < 2 then
         for _, l in ipairs(TrajectoryLines) do l.Visible = false end
         return
     end
     local drawn = 0
     for i = 1, #pts - 1 do
         local a = Camera:WorldToViewportPoint(pts[i])
-        local b = Camera:WorldToViewportPoint(pts[i + 1])
+        local b = Camera:WorldToViewportPoint(pts[i+1])
         if a.Z > 0 and b.Z > 0 then
             drawn = drawn + 1
             local line = TrajectoryLines[drawn]
@@ -227,47 +239,33 @@ local function Render(pts)
             end
         end
     end
-    for i = drawn + 1, #TrajectoryLines do
-        TrajectoryLines[i].Visible = false
-    end
+    for i = drawn + 1, #TrajectoryLines do TrajectoryLines[i].Visible = false end
 end
 
--- ==========================================
--- MAIN LOOP
--- ==========================================
 RunService.RenderStepped:Connect(function()
-    UI_TextMag.Text = string.format("Curve: %.4f", Config.MagnusCoeff)
-    UI_TextSpeed.Text = string.format("Speed: %d", Config.BallSpeed)
-
-    if not Config.Enabled then
-        for _, l in ipairs(TrajectoryLines) do l.Visible = false end
-        return
-    end
-
+    TxtMag.Text = string.format("Magnus: %.4f", Config.MagnusCoeff)
+    TxtSpeed.Text = string.format("Speed: %d", Config.BallSpeed)
+    
     local origin, vel, spin
-
     if Config.AutoFetchBall then
-        -- Fuzzy search: look for BasePart with "Ball" or "Steel" in name
         local ball = nil
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if obj:IsA("BasePart") and (obj.Name:lower():find("steel") or obj.Name:lower():find("ball")) then
-                ball = obj
-                break
+            if obj:IsA("BasePart") and (obj.Name:lower():find("ball") or obj.Name:lower():find("steel")) then
+                ball = obj break
             end
         end
         if ball then
             origin = ball.Position
             vel = ball.AssemblyLinearVelocity
             spin = ball.AssemblyAngularVelocity * 10
-            if vel.Magnitude < 1 then
+            if vel.Magnitude < 1 then 
                 for _, l in ipairs(TrajectoryLines) do l.Visible = false end
-                return
+                return 
             end
         end
     end
 
     if not origin then
-        -- Manual aim mode: from camera forward
         origin = Camera.CFrame.Position + Camera.CFrame.LookVector * 2
         vel = Camera.CFrame.LookVector * Config.BallSpeed
         spin = Camera.CFrame.RightVector * (Config.CurveMode == "Right" and 100 or -100)
